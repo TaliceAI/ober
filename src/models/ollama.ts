@@ -7,7 +7,7 @@ import type {
 import type { ModelServiceHealth } from "./types.ts";
 
 export const DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434";
-export const DEFAULT_OLLAMA_MODEL = "qwen3.5:4b-mlx";
+export const DEFAULT_OLLAMA_MODEL = "ornith-1.5:9b";
 export type OllamaThinkingLevel = boolean | "low" | "medium" | "high";
 export const DEFAULT_OLLAMA_THINK: OllamaThinkingLevel = "low";
 

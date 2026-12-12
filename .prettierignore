@@ -1,0 +1,10 @@
+node_modules
+dist
+out
+coverage
+logs
+trash
+workspaces
+bun.lock
+package-lock.json
+*.log

@@ -20,6 +20,7 @@ import {
   type QuestionWidget,
 } from "./question-widget.ts";
 import { theme } from "./theme.ts";
+import { ToolExecutionWidget } from "./tool-output.ts";
 
 interface SessionItem {
   id: string;
@@ -94,8 +95,16 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   let activeLoading: LoadingMessage | null = null;
   let activeStreamText: TextRenderable | null = null;
   let activeQuestion: QuestionWidget | null = null;
+  const activeToolWidgets = new Map<string, ToolExecutionWidget>();
   let isDestroyed = false;
   let activeTurnController: AbortController | null = null;
+
+  const stopActiveToolWidgets = () => {
+    for (const widget of activeToolWidgets.values()) {
+      widget.stop();
+    }
+    activeToolWidgets.clear();
+  };
 
   const clearLoading = () => {
     if (!activeLoading) return;
@@ -129,6 +138,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     onDestroy: () => {
       isDestroyed = true;
       activeTurnController?.abort();
+      stopActiveToolWidgets();
       clearActiveQuestion();
       clearLoading();
       agent.close("tui-exit");
@@ -344,7 +354,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
           }
         }
         break;
-      case "tool:start":
+      case "tool:start": {
         clearLoading();
         activeStreamText = null;
         if (event.call.name === "ask_question") {
@@ -352,35 +362,52 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
           break;
         }
         setStatus(`TOOL: ${event.call.name}`, theme.accentSecondary);
-        appendMessage(
-          "tool",
-          `Running ${event.call.name}(${JSON.stringify(event.call.args)})`,
-        );
+        const existing = activeToolWidgets.get(event.call.id);
+        existing?.stop();
+        const toolWidget = new ToolExecutionWidget(renderer, event.call);
+        activeToolWidgets.set(event.call.id, toolWidget);
+        feedBox.add(toolWidget.element);
         break;
-      case "tool:end":
+      }
+      case "tool:output": {
+        const toolWidget = activeToolWidgets.get(event.toolCallId);
+        toolWidget?.appendOutput(event.chunk);
+        break;
+      }
+      case "tool:end": {
         if (event.result.name === "ask_question" && event.result.ok) {
           break;
         }
-        appendMessage(
-          event.result.ok ? "tool" : "error",
-          event.result.ok
-            ? `${event.result.name} completed in ${event.result.durationMs}ms`
-            : `${event.result.name} failed: ${event.result.error}`,
-        );
+        const toolWidget = activeToolWidgets.get(event.result.toolCallId);
+        if (toolWidget) {
+          toolWidget.finish(event.result);
+          activeToolWidgets.delete(event.result.toolCallId);
+        } else {
+          appendMessage(
+            event.result.ok ? "tool" : "error",
+            event.result.ok
+              ? `${event.result.name} completed in ${event.result.durationMs}ms`
+              : `${event.result.name} failed: ${event.result.error}`,
+          );
+        }
         break;
+      }
       case "guardrail:blocked":
         clearLoading();
+        stopActiveToolWidgets();
         activeStreamText = null;
         appendMessage("error", `[${event.stage}] ${event.reason}`, "Guardrail");
         setStatus("BLOCKED", "#f7768e");
         break;
       case "turn:complete":
         clearLoading();
+        stopActiveToolWidgets();
         activeStreamText = null;
         setStatus("READY", theme.success);
         break;
       case "error":
         clearLoading();
+        stopActiveToolWidgets();
         activeStreamText = null;
         appendMessage("error", event.error.message);
         setStatus("ERROR", "#f7768e");

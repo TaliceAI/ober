@@ -1,5 +1,7 @@
+import { resolve } from "node:path"
 import { Guardrails } from "./guardrails.ts"
 import { AgentMemory } from "./memory.ts"
+import { assertPathWithinProject } from "./path-guard.ts"
 import { SkillManager } from "./skills.ts"
 import { ToolRegistry } from "./tools.ts"
 import type { AgentEvent, ModelProvider } from "./types.ts"
@@ -8,6 +10,7 @@ export type AgentEventListener = (event: AgentEvent) => void
 
 export interface AgentLoopConfig {
   provider: ModelProvider
+  projectDir?: string
   systemPrompt?: string
   tools?: ToolRegistry
   skills?: SkillManager
@@ -26,6 +29,7 @@ const DEFAULT_SYSTEM_PROMPT =
   "You are Talice Gaffer, an autonomous media generation agent. Plan and orchestrate video, text, audio, and rendering tools to produce high-quality videos."
 
 export class AgentLoop {
+  readonly projectDir: string
   readonly tools: ToolRegistry
   readonly skills: SkillManager
   readonly memory: AgentMemory
@@ -38,11 +42,35 @@ export class AgentLoop {
 
   constructor(config: AgentLoopConfig) {
     this.provider = config.provider
+    this.projectDir = resolve(config.projectDir ?? process.cwd())
     this.baseSystemPrompt = config.systemPrompt ?? DEFAULT_SYSTEM_PROMPT
     this.tools = config.tools ?? new ToolRegistry()
     this.skills = config.skills ?? new SkillManager()
     this.memory = config.memory ?? new AgentMemory()
     this.guardrails = config.guardrails ?? new Guardrails()
+
+    this.guardrails.addToolRule({
+      name: "project-write-boundary",
+      check: async (call) => {
+        if (call.name !== "write_file") return { allowed: true }
+        const targetPath = call.args.path
+        if (typeof targetPath !== "string" || !targetPath) {
+          return { allowed: true }
+        }
+        try {
+          await assertPathWithinProject(this.projectDir, targetPath, {
+            allowRoot: false,
+            action: "Write",
+          })
+          return { allowed: true }
+        } catch (err) {
+          return {
+            allowed: false,
+            reason: err instanceof Error ? err.message : String(err),
+          }
+        }
+      },
+    })
   }
 
   onEvent(listener: AgentEventListener): () => void {
@@ -57,8 +85,11 @@ export class AgentLoop {
   }
 
   private composeSystemPrompt(): string {
+    const projectContext = `Project directory: ${this.projectDir}\nAll file writes must stay inside this project directory; writing outside it is forbidden.`
     const skillContext = this.skills.buildPromptContext()
-    return skillContext ? `${this.baseSystemPrompt}\n\n${skillContext}` : this.baseSystemPrompt
+    return skillContext
+      ? `${this.baseSystemPrompt}\n\n${projectContext}\n\n${skillContext}`
+      : `${this.baseSystemPrompt}\n\n${projectContext}`
   }
 
   async runTurn(userPrompt: string, options?: { signal?: AbortSignal }): Promise<RunTurnResult> {
@@ -102,6 +133,8 @@ export class AgentLoop {
           }
         }
 
+        const toolCalls = response.toolCalls ?? []
+
         if (response.text) {
           const outputCheck = await this.guardrails.checkOutput(response.text)
           if (!outputCheck.allowed) {
@@ -111,11 +144,17 @@ export class AgentLoop {
           }
 
           finalText = response.text
-          const assistantMessage = this.memory.addMessage("assistant", response.text)
+        }
+
+        if (response.text || toolCalls.length > 0) {
+          const assistantMessage = this.memory.addMessage(
+            "assistant",
+            response.text ?? "",
+            toolCalls.length > 0 ? { toolCalls } : undefined,
+          )
           this.emit({ type: "message", message: assistantMessage })
         }
 
-        const toolCalls = response.toolCalls ?? []
         if (toolCalls.length === 0 || response.done) {
           this.emit({ type: "turn:complete", step, finalText })
           return { ok: true, finalText, steps: step }
@@ -138,6 +177,7 @@ export class AgentLoop {
           this.emit({ type: "tool:start", call })
           const result = await this.tools.execute(call, {
             sessionId: this.memory.sessionId,
+            projectDir: this.projectDir,
             signal: options?.signal,
           })
           this.emit({ type: "tool:end", result })

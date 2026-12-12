@@ -1,5 +1,7 @@
 export * from "./types.ts"
+export * from "./path-guard.ts"
 export * from "./tools.ts"
+export * from "./tools/index.ts"
 export * from "./skills.ts"
 export * from "./memory.ts"
 export * from "./guardrails.ts"

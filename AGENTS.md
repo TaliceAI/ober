@@ -8,6 +8,10 @@ The harness supports local and cloud based AI inference too.
 
 Videos can be created either via programmatic plugins like ffmpeg or geneative models like Seedance.
 
+## Workflow
+
+The harness is designed to be locked into a project folder, access outside is forbidden.
+
 ## Architecture
 
 The project is split into a backend and frontend so that it can run in a headless mode.
@@ -18,6 +22,10 @@ TBD...
 
 - Don't auto commit changes
 - When instruted, use conventional commits
+
+## Development projects
+
+The `/workspaces` folder is containing sample data to test the harness in different contexts.
 
 ## Testing and verification
 

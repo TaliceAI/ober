@@ -4,7 +4,7 @@ A CLI AI-driven media generation harness for **Talice AI**.
 
 ## Project Goals
 
-Talice Gaffer is a batteries-included media generation harness designed to autonomously produce videos from end to end by orchestrating:
+Talice Gaffer is a batteries-included media generation harness designed to autonomously produce videos end to end by orchestrating:
 
 - **Multiple Rendering Techniques**: Combining programmatic compositing, motion graphics, and generative video pipelines into cohesive outputs.
 - **Multi-Modal AI Models**: Integrating AI models across **video**, **text** (scripting, storyboarding, prompting), and **audio** (voiceover, music, sound effects).
@@ -21,7 +21,7 @@ bun install
 Run the project:
 
 ```bash
-bun run dev
+bun dev
 ```
 
 ## Tech Stack

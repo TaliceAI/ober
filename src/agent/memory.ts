@@ -32,7 +32,7 @@ export class AgentMemory {
   addMessage(
     role: MessageRole,
     content: string,
-    extra?: Pick<AgentMessage, "toolCallId" | "toolName" | "metadata">,
+    extra?: Pick<AgentMessage, "toolCallId" | "toolName" | "toolCalls" | "metadata">,
   ): AgentMessage {
     const message: AgentMessage = {
       id: `msg_${crypto.randomUUID().slice(0, 8)}`,

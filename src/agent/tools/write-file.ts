@@ -1,6 +1,6 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
-import { assertPathWithinProject } from "../path-guard.ts"
+import { assertPathWithinProject } from "../guardrails/path-guard.ts"
 import type { AgentTool } from "../tools.ts"
 
 export interface WriteFileArgs extends Record<string, unknown> {

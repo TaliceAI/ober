@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
 import { resolve } from "node:path"
+import { assertSafeCommandExecution } from "../guardrails/command-guard.ts"
 import type { AgentTool } from "../tools.ts"
 
 export interface RunCommandArgs extends Record<string, unknown> {
@@ -39,6 +40,7 @@ export const runCommandTool: AgentTool<RunCommandArgs> = {
     }
 
     const projectDir = resolve(ctx.projectDir ?? process.cwd())
+    await assertSafeCommandExecution(projectDir, args.command, args.cwd)
     const cwd = args.cwd ? resolve(projectDir, args.cwd) : projectDir
     const timeoutMs = Math.max(100, Math.min(args.timeoutMs ?? DEFAULT_TIMEOUT_MS, 300_000))
 

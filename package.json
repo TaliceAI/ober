@@ -1,0 +1,17 @@
+{
+  "name": "talice-gaffer",
+  "description": "CLI AI-driven media generation harness for Talice AI",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^26.6.12"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@opentui/core": "^0.9.17"
+  }
+}

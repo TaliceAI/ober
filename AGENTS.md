@@ -31,7 +31,9 @@ The `/workspaces` folder is containing sample data to test the harness in differ
 
 ### Code level testing
 
-Use `bun test` to run tests after finish and `bunx tsc --noEmit`
+Use `bun test` to run tests after finish and `bunx tsc --noEmit`.
+
+Always run `bun run format` as the last step to format the codebase with Prettier.
 
 ### Test prompts
 

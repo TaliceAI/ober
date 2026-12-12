@@ -77,6 +77,16 @@ export class OllamaProvider implements ModelProvider {
         role: msg.role,
         content: msg.content,
         ...(msg.toolName ? { tool_name: msg.toolName } : {}),
+        ...(msg.role === "assistant" && msg.toolCalls?.length
+          ? {
+            tool_calls: msg.toolCalls.map((call) => ({
+              function: {
+                name: call.name,
+                arguments: call.args,
+              },
+            })),
+          }
+          : {}),
       })),
     ];
 

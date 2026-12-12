@@ -52,8 +52,8 @@ export class OllamaProvider implements ModelProvider {
 
   constructor(config?: OllamaProviderConfig) {
     this.model = config?.model ?? DEFAULT_OLLAMA_MODEL;
-    const rawHost = config?.baseUrl ?? process.env.OLLAMA_HOST ??
-      DEFAULT_OLLAMA_HOST;
+    const rawHost =
+      config?.baseUrl ?? process.env.OLLAMA_HOST ?? DEFAULT_OLLAMA_HOST;
     this.baseUrl = rawHost.replace(/\/+$/, "");
     this.temperature = config?.temperature;
     this.think = config?.think ?? DEFAULT_OLLAMA_THINK;
@@ -79,27 +79,28 @@ export class OllamaProvider implements ModelProvider {
         ...(msg.toolName ? { tool_name: msg.toolName } : {}),
         ...(msg.role === "assistant" && msg.toolCalls?.length
           ? {
-            tool_calls: msg.toolCalls.map((call) => ({
-              function: {
-                name: call.name,
-                arguments: call.args,
-              },
-            })),
-          }
+              tool_calls: msg.toolCalls.map((call) => ({
+                function: {
+                  name: call.name,
+                  arguments: call.args,
+                },
+              })),
+            }
           : {}),
       })),
     ];
 
-    const tools = input.tools.length > 0
-      ? input.tools.map((tool) => ({
-        type: "function",
-        function: {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters ?? { type: "object", properties: {} },
-        },
-      }))
-      : undefined;
+    const tools =
+      input.tools.length > 0
+        ? input.tools.map((tool) => ({
+            type: "function",
+            function: {
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.parameters ?? { type: "object", properties: {} },
+            },
+          }))
+        : undefined;
 
     const shouldStream = Boolean(input.onToken);
 
@@ -228,9 +229,10 @@ export class OllamaProvider implements ModelProvider {
   private mapToolCalls(calls: OllamaToolCall[]): ToolCall[] {
     return calls.map((call, index) => {
       const rawArgs = call.function.arguments;
-      const parsedArgs = typeof rawArgs === "string"
-        ? (JSON.parse(rawArgs) as Record<string, unknown>)
-        : (rawArgs ?? {});
+      const parsedArgs =
+        typeof rawArgs === "string"
+          ? (JSON.parse(rawArgs) as Record<string, unknown>)
+          : (rawArgs ?? {});
 
       return {
         id: `ollama_tc_${Date.now()}_${index}`,
@@ -262,8 +264,8 @@ export class OllamaProvider implements ModelProvider {
         detail: installed
           ? `Model "${this.model}" available on ${this.baseUrl}`
           : `Ollama reachable, but model "${this.model}" not found (installed: ${
-            models.join(", ") || "none"
-          })`,
+              models.join(", ") || "none"
+            })`,
       };
     } catch (err) {
       return {

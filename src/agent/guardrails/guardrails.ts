@@ -20,9 +20,10 @@ export interface GuardrailLimits {
 }
 
 export class Guardrails {
-  private readonly limits:
-    & Required<Pick<GuardrailLimits, "maxStepsPerTurn" | "maxPromptLength">>
-    & Omit<GuardrailLimits, "maxStepsPerTurn" | "maxPromptLength">;
+  private readonly limits: Required<
+    Pick<GuardrailLimits, "maxStepsPerTurn" | "maxPromptLength">
+  > &
+    Omit<GuardrailLimits, "maxStepsPerTurn" | "maxPromptLength">;
   private readonly inputRules: GuardrailRule<string>[] = [];
   private readonly toolRules: GuardrailRule<ToolCall>[] = [];
   private readonly outputRules: GuardrailRule<string>[] = [];
@@ -68,8 +69,7 @@ export class Guardrails {
       return {
         allowed: false,
         rule: "max-prompt-length",
-        reason:
-          `Prompt exceeds max length of ${this.limits.maxPromptLength} characters`,
+        reason: `Prompt exceeds max length of ${this.limits.maxPromptLength} characters`,
       };
     }
     for (const rule of this.inputRules) {
@@ -88,7 +88,8 @@ export class Guardrails {
       };
     }
     if (
-      this.limits.allowedTools && !this.limits.allowedTools.includes(call.name)
+      this.limits.allowedTools &&
+      !this.limits.allowedTools.includes(call.name)
     ) {
       return {
         allowed: false,
@@ -113,14 +114,15 @@ export class Guardrails {
 
   checkBudget(spentUsd: number): GuardrailDecision {
     if (
-      this.limits.maxCostUsd !== undefined && spentUsd > this.limits.maxCostUsd
+      this.limits.maxCostUsd !== undefined &&
+      spentUsd > this.limits.maxCostUsd
     ) {
       return {
         allowed: false,
         rule: "max-cost-usd",
-        reason: `Estimated cost ($${spentUsd.toFixed(4)}) exceeded budget ($${
-          this.limits.maxCostUsd.toFixed(4)
-        })`,
+        reason: `Estimated cost ($${spentUsd.toFixed(4)}) exceeded budget ($${this.limits.maxCostUsd.toFixed(
+          4,
+        )})`,
       };
     }
     return { allowed: true };

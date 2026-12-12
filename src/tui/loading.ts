@@ -64,9 +64,9 @@ export class LoadingMessage {
     const spinner = SPINNER_FRAMES[this.frameIndex % SPINNER_FRAMES.length]!;
     const dots =
       DOT_FRAMES[Math.floor(this.frameIndex / 3) % DOT_FRAMES.length]!;
-    return t`${fg(theme.accentSecondary)(spinner)} ${
-      dim(fg(theme.textMuted)(`${this.message}${dots}`))
-    }`;
+    return t`${fg(theme.accentSecondary)(spinner)} ${dim(
+      fg(theme.textMuted)(`${this.message}${dots}`),
+    )}`;
   }
 
   setMessage(message: string): void {
@@ -77,8 +77,8 @@ export class LoadingMessage {
   start(intervalMs = 80): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
-      this.frameIndex = (this.frameIndex + 1) %
-        (SPINNER_FRAMES.length * DOT_FRAMES.length);
+      this.frameIndex =
+        (this.frameIndex + 1) % (SPINNER_FRAMES.length * DOT_FRAMES.length);
       this.statusText.content = this.renderFrame();
     }, intervalMs);
   }

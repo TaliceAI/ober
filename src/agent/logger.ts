@@ -11,7 +11,9 @@ export interface SessionLoggerOptions {
 
 function formatSessionLogFilename(sessionId: string): string {
   const sanitized = sessionId.replace(/[^A-Za-z0-9_-]/g, "_");
-  const normalized = sanitized.startsWith("ses_") ? sanitized : `ses_${sanitized}`;
+  const normalized = sanitized.startsWith("ses_")
+    ? sanitized
+    : `ses_${sanitized}`;
   return `${normalized}.log`;
 }
 
@@ -41,10 +43,17 @@ export class SessionLogger {
     this.logDir = options.logDir
       ? resolve(baseProjectDir, options.logDir)
       : baseProjectDir;
-    this.filePath = join(this.logDir, formatSessionLogFilename(options.sessionId));
+    this.filePath = join(
+      this.logDir,
+      formatSessionLogFilename(options.sessionId),
+    );
   }
 
-  log(level: SessionLogLevel, event: string, data?: Record<string, unknown>): void {
+  log(
+    level: SessionLogLevel,
+    event: string,
+    data?: Record<string, unknown>,
+  ): void {
     const timestamp = new Date().toISOString();
     const payload = data !== undefined ? ` ${safeSerialize(data)}` : "";
     this.entries.push(`[${timestamp}] [${level}] [${event}]${payload}\n`);

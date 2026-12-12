@@ -1,88 +1,88 @@
-export type MessageRole = "system" | "user" | "assistant" | "tool"
+export type MessageRole = "system" | "user" | "assistant" | "tool";
 
 export interface AgentMessage {
-  id: string
-  role: MessageRole
-  content: string
-  createdAt: number
-  toolCallId?: string
-  toolName?: string
-  toolCalls?: ToolCall[]
-  metadata?: Record<string, unknown>
+  id: string;
+  role: MessageRole;
+  content: string;
+  createdAt: number;
+  toolCallId?: string;
+  toolName?: string;
+  toolCalls?: ToolCall[];
+  metadata?: Record<string, unknown>;
 }
 
 export interface ToolCall {
-  id: string
-  name: string
-  args: Record<string, unknown>
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
 }
 
 export interface ToolResult {
-  toolCallId: string
-  name: string
-  ok: boolean
-  output: unknown
-  error?: string
-  durationMs: number
+  toolCallId: string;
+  name: string;
+  ok: boolean;
+  output: unknown;
+  error?: string;
+  durationMs: number;
 }
 
 export interface ModelResponse {
-  text?: string
-  toolCalls?: ToolCall[]
-  done?: boolean
+  text?: string;
+  toolCalls?: ToolCall[];
+  done?: boolean;
   usage?: {
-    inputTokens?: number
-    outputTokens?: number
-    estimatedCostUsd?: number
-  }
+    inputTokens?: number;
+    outputTokens?: number;
+    estimatedCostUsd?: number;
+  };
 }
 
 export interface ModelProvider {
-  name: string
+  name: string;
   generate(input: {
-    messages: AgentMessage[]
-    systemPrompt: string
+    messages: AgentMessage[];
+    systemPrompt: string;
     tools: Array<{
-      name: string
-      description: string
-      parameters?: Record<string, unknown>
-    }>
-    signal?: AbortSignal
-    onToken?: (token: string) => void
-  }): Promise<ModelResponse>
+      name: string;
+      description: string;
+      parameters?: Record<string, unknown>;
+    }>;
+    signal?: AbortSignal;
+    onToken?: (token: string) => void;
+  }): Promise<ModelResponse>;
 }
 
-export type QuestionType = "select" | "text"
+export type QuestionType = "select" | "text";
 
 export interface QuestionOption {
-  label: string
-  description?: string
-  value?: string
+  label: string;
+  description?: string;
+  value?: string;
 }
 
 export interface QuestionRequest {
-  id: string
-  question: string
-  type: QuestionType
-  options?: QuestionOption[]
-  placeholder?: string
-  defaultValue?: string
-  allowCustomAnswer?: boolean
+  id: string;
+  question: string;
+  type: QuestionType;
+  options?: QuestionOption[];
+  placeholder?: string;
+  defaultValue?: string;
+  allowCustomAnswer?: boolean;
 }
 
 export interface QuestionAnswer {
-  questionId: string
-  type: QuestionType
-  answer: string
-  selectedIndex?: number
-  selectedOption?: QuestionOption
-  cancelled?: boolean
+  questionId: string;
+  type: QuestionType;
+  answer: string;
+  selectedIndex?: number;
+  selectedOption?: QuestionOption;
+  cancelled?: boolean;
 }
 
 export type AskQuestionHandler = (
   request: QuestionRequest,
   signal?: AbortSignal,
-) => Promise<QuestionAnswer>
+) => Promise<QuestionAnswer>;
 
 export type AgentEvent =
   | { type: "turn:start"; step: number }
@@ -91,7 +91,15 @@ export type AgentEvent =
   | { type: "tool:start"; call: ToolCall }
   | { type: "tool:end"; result: ToolResult }
   | { type: "question:ask"; request: QuestionRequest }
-  | { type: "question:answered"; request: QuestionRequest; answer: QuestionAnswer }
-  | { type: "guardrail:blocked"; reason: string; stage: "input" | "tool" | "output" }
+  | {
+      type: "question:answered";
+      request: QuestionRequest;
+      answer: QuestionAnswer;
+    }
+  | {
+      type: "guardrail:blocked";
+      reason: string;
+      stage: "input" | "tool" | "output";
+    }
   | { type: "turn:complete"; step: number; finalText: string }
-  | { type: "error"; error: Error }
+  | { type: "error"; error: Error };

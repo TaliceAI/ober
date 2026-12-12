@@ -23,8 +23,8 @@ export class AgentMemory {
   private readonly maxMessages: number;
 
   constructor(options?: { sessionId?: string; maxMessages?: number }) {
-    this.sessionId = options?.sessionId ??
-      `ses_${crypto.randomUUID().slice(0, 8)}`;
+    this.sessionId =
+      options?.sessionId ?? `ses_${crypto.randomUUID().slice(0, 8)}`;
     this.createdAt = Date.now();
     this.updatedAt = this.createdAt;
     this.maxMessages = options?.maxMessages ?? 200;

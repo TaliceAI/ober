@@ -8,11 +8,7 @@ import { SessionLogger } from "./logger.ts";
 import { AgentMemory } from "./memory.ts";
 import { SkillManager } from "./skills.ts";
 import { ToolRegistry } from "./tools.ts";
-import type {
-  AgentEvent,
-  AskQuestionHandler,
-  ModelProvider,
-} from "./types.ts";
+import type { AgentEvent, AskQuestionHandler, ModelProvider } from "./types.ts";
 import { DEFAULT_SYSTEM_PROMPT } from "./prompts/index.ts";
 
 export type AgentEventListener = (event: AgentEvent) => void;
@@ -60,14 +56,15 @@ export class AgentLoop {
     this.memory = config.memory ?? new AgentMemory();
     this.guardrails = config.guardrails ?? new Guardrails();
     this.askQuestionHandler = config.askQuestion;
-    this.logger = config.logger === false
-      ? undefined
-      : (config.logger ??
-        new SessionLogger({
-          sessionId: this.memory.sessionId,
-          projectDir: this.projectDir,
-          logDir: config.logDir,
-        }));
+    this.logger =
+      config.logger === false
+        ? undefined
+        : (config.logger ??
+          new SessionLogger({
+            sessionId: this.memory.sessionId,
+            projectDir: this.projectDir,
+            logDir: config.logDir,
+          }));
 
     this.logger?.info("session:start", {
       sessionId: this.memory.sessionId,
@@ -107,7 +104,8 @@ export class AgentLoop {
         if (typeof command !== "string" || !command) {
           return { allowed: true };
         }
-        const cwd = typeof call.args.cwd === "string" ? call.args.cwd : undefined;
+        const cwd =
+          typeof call.args.cwd === "string" ? call.args.cwd : undefined;
         try {
           await assertSafeCommandExecution(this.projectDir, command, cwd);
           return { allowed: true };
@@ -134,7 +132,9 @@ export class AgentLoop {
     this.askQuestionHandler = handler;
   }
 
-  private createToolAskQuestionHandler(step: number): AskQuestionHandler | undefined {
+  private createToolAskQuestionHandler(
+    step: number,
+  ): AskQuestionHandler | undefined {
     const handler = this.askQuestionHandler;
     if (!handler) return undefined;
 
@@ -142,7 +142,11 @@ export class AgentLoop {
       this.logger?.debug("question:ask", { step, request });
       this.emit({ type: "question:ask", request });
       const answer = await handler(request, signal);
-      this.logger?.debug("question:answered", { step, requestId: request.id, answer });
+      this.logger?.debug("question:answered", {
+        step,
+        requestId: request.id,
+        answer,
+      });
       this.emit({ type: "question:answered", request, answer });
       return answer;
     };
@@ -155,8 +159,7 @@ export class AgentLoop {
   }
 
   private composeSystemPrompt(): string {
-    const projectContext =
-      `Project directory: ${this.projectDir}\nAll file writes and rm deletions must stay inside this project directory; writing or running rm outside it is forbidden.`;
+    const projectContext = `Project directory: ${this.projectDir}\nAll file writes and rm deletions must stay inside this project directory; writing or running rm outside it is forbidden.`;
     const skillContext = this.skills.buildPromptContext();
     return skillContext
       ? `${this.baseSystemPrompt}\n\n${projectContext}\n\n${skillContext}`

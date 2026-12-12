@@ -1,50 +1,56 @@
-import type { AgentTool } from "../tools.ts"
-import type { QuestionOption, QuestionRequest, QuestionType } from "../types.ts"
+import type { AgentTool } from "../tools.ts";
+import type {
+  QuestionOption,
+  QuestionRequest,
+  QuestionType,
+} from "../types.ts";
 
 export type RawQuestionOption =
   | string
   | {
-      label: string
-      description?: string
-      value?: string
-    }
+      label: string;
+      description?: string;
+      value?: string;
+    };
 
 export interface AskQuestionArgs extends Record<string, unknown> {
-  question: string
-  type?: QuestionType
-  options?: RawQuestionOption[]
-  placeholder?: string
-  defaultValue?: string
-  allowCustomAnswer?: boolean
+  question: string;
+  type?: QuestionType;
+  options?: RawQuestionOption[];
+  placeholder?: string;
+  defaultValue?: string;
+  allowCustomAnswer?: boolean;
 }
 
 function normalizeOptions(rawOptions?: RawQuestionOption[]): QuestionOption[] {
-  if (!Array.isArray(rawOptions)) return []
-  const normalized: QuestionOption[] = []
+  if (!Array.isArray(rawOptions)) return [];
+  const normalized: QuestionOption[] = [];
 
   for (const item of rawOptions) {
     if (typeof item === "string") {
-      const trimmed = item.trim()
+      const trimmed = item.trim();
       if (trimmed) {
-        normalized.push({ label: trimmed, value: trimmed })
+        normalized.push({ label: trimmed, value: trimmed });
       }
-      continue
+      continue;
     }
 
     if (item && typeof item === "object" && typeof item.label === "string") {
-      const label = item.label.trim()
-      if (!label) continue
+      const label = item.label.trim();
+      if (!label) continue;
       const description =
         typeof item.description === "string" && item.description.trim()
           ? item.description.trim()
-          : undefined
+          : undefined;
       const value =
-        typeof item.value === "string" && item.value.trim() ? item.value.trim() : label
-      normalized.push({ label, description, value })
+        typeof item.value === "string" && item.value.trim()
+          ? item.value.trim()
+          : label;
+      normalized.push({ label, description, value });
     }
   }
 
-  return normalized
+  return normalized;
 }
 
 export const askQuestionTool: AgentTool<AskQuestionArgs> = {
@@ -75,9 +81,18 @@ export const askQuestionTool: AgentTool<AskQuestionArgs> = {
             {
               type: "object",
               properties: {
-                label: { type: "string", description: "Display label for the option." },
-                description: { type: "string", description: "Optional short explanation." },
-                value: { type: "string", description: "Optional return value (defaults to label)." },
+                label: {
+                  type: "string",
+                  description: "Display label for the option.",
+                },
+                description: {
+                  type: "string",
+                  description: "Optional short explanation.",
+                },
+                value: {
+                  type: "string",
+                  description: "Optional return value (defaults to label).",
+                },
               },
               required: ["label"],
             },
@@ -101,26 +116,32 @@ export const askQuestionTool: AgentTool<AskQuestionArgs> = {
     required: ["question"],
   },
   async execute(args, ctx) {
-    if (!args.question || typeof args.question !== "string" || !args.question.trim()) {
-      throw new Error("Missing required argument: question")
+    if (
+      !args.question ||
+      typeof args.question !== "string" ||
+      !args.question.trim()
+    ) {
+      throw new Error("Missing required argument: question");
     }
 
     if (!ctx.askQuestion) {
       throw new Error(
         "ask_question is unavailable: no interactive question handler is configured in this environment",
-      )
+      );
     }
 
-    const normalizedOptions = normalizeOptions(args.options)
+    const normalizedOptions = normalizeOptions(args.options);
     const resolvedType: QuestionType =
       args.type === "select" || args.type === "text"
         ? args.type
         : normalizedOptions.length > 0
           ? "select"
-          : "text"
+          : "text";
 
     if (resolvedType === "select" && normalizedOptions.length === 0) {
-      throw new Error("Question type 'select' requires a non-empty options array")
+      throw new Error(
+        "Question type 'select' requires a non-empty options array",
+      );
     }
 
     const request: QuestionRequest = {
@@ -133,19 +154,27 @@ export const askQuestionTool: AgentTool<AskQuestionArgs> = {
             allowCustomAnswer: args.allowCustomAnswer ?? true,
           }
         : {}),
-      ...(typeof args.placeholder === "string" ? { placeholder: args.placeholder } : {}),
-      ...(typeof args.defaultValue === "string" ? { defaultValue: args.defaultValue } : {}),
-    }
+      ...(typeof args.placeholder === "string"
+        ? { placeholder: args.placeholder }
+        : {}),
+      ...(typeof args.defaultValue === "string"
+        ? { defaultValue: args.defaultValue }
+        : {}),
+    };
 
-    const answer = await ctx.askQuestion(request, ctx.signal)
+    const answer = await ctx.askQuestion(request, ctx.signal);
     return {
       questionId: answer.questionId,
       question: request.question,
       type: answer.type,
       answer: answer.answer,
       cancelled: Boolean(answer.cancelled),
-      ...(answer.selectedIndex !== undefined ? { selectedIndex: answer.selectedIndex } : {}),
-      ...(answer.selectedOption ? { selectedOption: answer.selectedOption } : {}),
-    }
+      ...(answer.selectedIndex !== undefined
+        ? { selectedIndex: answer.selectedIndex }
+        : {}),
+      ...(answer.selectedOption
+        ? { selectedOption: answer.selectedOption }
+        : {}),
+    };
   },
-}
+};

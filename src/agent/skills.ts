@@ -1,48 +1,48 @@
 export interface SkillDefinition {
-  id: string
-  name: string
-  description: string
-  instructions: string
-  tags?: string[]
-  enabled?: boolean
-  sourcePath?: string
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  tags?: string[];
+  enabled?: boolean;
+  sourcePath?: string;
 }
 
 export class SkillManager {
-  private readonly skills = new Map<string, SkillDefinition>()
+  private readonly skills = new Map<string, SkillDefinition>();
 
   register(skill: SkillDefinition): this {
     this.skills.set(skill.id, {
       ...skill,
       enabled: skill.enabled ?? true,
-    })
-    return this
+    });
+    return this;
   }
 
   unregister(id: string): boolean {
-    return this.skills.delete(id)
+    return this.skills.delete(id);
   }
 
   get(id: string): SkillDefinition | undefined {
-    return this.skills.get(id)
+    return this.skills.get(id);
   }
 
   list(options?: { onlyEnabled?: boolean; tag?: string }): SkillDefinition[] {
-    let items = Array.from(this.skills.values())
+    let items = Array.from(this.skills.values());
     if (options?.onlyEnabled) {
-      items = items.filter((skill) => skill.enabled !== false)
+      items = items.filter((skill) => skill.enabled !== false);
     }
     if (options?.tag) {
-      items = items.filter((skill) => skill.tags?.includes(options.tag!))
+      items = items.filter((skill) => skill.tags?.includes(options.tag!));
     }
-    return items
+    return items;
   }
 
   setEnabled(id: string, enabled: boolean): boolean {
-    const skill = this.skills.get(id)
-    if (!skill) return false
-    skill.enabled = enabled
-    return true
+    const skill = this.skills.get(id);
+    if (!skill) return false;
+    skill.enabled = enabled;
+    return true;
   }
 
   /**
@@ -52,14 +52,17 @@ export class SkillManager {
     const active = skillIds
       ? skillIds
           .map((id) => this.skills.get(id))
-          .filter((s): s is SkillDefinition => Boolean(s && s.enabled !== false))
-      : this.list({ onlyEnabled: true })
+          .filter((s): s is SkillDefinition =>
+            Boolean(s && s.enabled !== false),
+          )
+      : this.list({ onlyEnabled: true });
 
-    if (active.length === 0) return ""
+    if (active.length === 0) return "";
 
     const blocks = active.map(
-      (skill) => `### Skill: ${skill.name} (${skill.id})\n${skill.description}\n\n${skill.instructions}`,
-    )
-    return `## Active Skills\n\n${blocks.join("\n\n")}`
+      (skill) =>
+        `### Skill: ${skill.name} (${skill.id})\n${skill.description}\n\n${skill.instructions}`,
+    );
+    return `## Active Skills\n\n${blocks.join("\n\n")}`;
   }
 }

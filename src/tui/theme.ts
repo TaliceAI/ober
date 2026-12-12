@@ -12,4 +12,4 @@ export const theme = {
   textMuted: "#737d99",
   textDim: "#525b75",
   selectionBg: "#2e3c64",
-} as const
+} as const;

@@ -1,19 +1,19 @@
-import { type AgentTool, ToolRegistry } from "../tools.ts"
-import { askQuestionTool } from "./ask-question.ts"
-import { ffmpegRenderTool } from "./ffmpeg-render.ts"
-import { listFilesTool } from "./list-files.ts"
-import { probeMediaTool } from "./probe-media.ts"
-import { readFileTool } from "./read-file.ts"
-import { runCommandTool } from "./run-command.ts"
-import { writeFileTool } from "./write-file.ts"
+import { type AgentTool, ToolRegistry } from "../tools.ts";
+import { askQuestionTool } from "./ask-question.ts";
+import { ffmpegRenderTool } from "./ffmpeg-render.ts";
+import { listFilesTool } from "./list-files.ts";
+import { probeMediaTool } from "./probe-media.ts";
+import { readFileTool } from "./read-file.ts";
+import { runCommandTool } from "./run-command.ts";
+import { writeFileTool } from "./write-file.ts";
 
-export { listFilesTool } from "./list-files.ts"
-export { readFileTool } from "./read-file.ts"
-export { writeFileTool } from "./write-file.ts"
-export { runCommandTool } from "./run-command.ts"
-export { probeMediaTool } from "./probe-media.ts"
-export { ffmpegRenderTool } from "./ffmpeg-render.ts"
-export { askQuestionTool } from "./ask-question.ts"
+export { listFilesTool } from "./list-files.ts";
+export { readFileTool } from "./read-file.ts";
+export { writeFileTool } from "./write-file.ts";
+export { runCommandTool } from "./run-command.ts";
+export { probeMediaTool } from "./probe-media.ts";
+export { ffmpegRenderTool } from "./ffmpeg-render.ts";
+export { askQuestionTool } from "./ask-question.ts";
 
 export const defaultTools: AgentTool[] = [
   listFilesTool as unknown as AgentTool,
@@ -23,17 +23,17 @@ export const defaultTools: AgentTool[] = [
   probeMediaTool as unknown as AgentTool,
   ffmpegRenderTool as unknown as AgentTool,
   askQuestionTool as unknown as AgentTool,
-]
+];
 
 export function registerDefaultTools(registry: ToolRegistry): ToolRegistry {
   for (const tool of defaultTools) {
     if (!registry.has(tool.name)) {
-      registry.register(tool)
+      registry.register(tool);
     }
   }
-  return registry
+  return registry;
 }
 
 export function createDefaultToolRegistry(): ToolRegistry {
-  return registerDefaultTools(new ToolRegistry())
+  return registerDefaultTools(new ToolRegistry());
 }

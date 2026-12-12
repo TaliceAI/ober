@@ -21,7 +21,7 @@ bun install
 Run the project:
 
 ```bash
-bun run index.ts
+bun run dev
 ```
 
 ## Tech Stack

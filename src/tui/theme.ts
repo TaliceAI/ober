@@ -1,0 +1,15 @@
+export const theme = {
+  bg: "#0d1017",
+  surface: "#131722",
+  surfaceElevated: "#1a2030",
+  border: "#2a3245",
+  borderFocused: "#7aa2f7",
+  accent: "#7aa2f7",
+  accentSecondary: "#bb9af7",
+  success: "#9ece6a",
+  warning: "#e0af68",
+  text: "#d5dcf0",
+  textMuted: "#737d99",
+  textDim: "#525b75",
+  selectionBg: "#2e3c64",
+} as const

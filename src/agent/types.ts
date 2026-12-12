@@ -84,11 +84,20 @@ export type AskQuestionHandler = (
   signal?: AbortSignal,
 ) => Promise<QuestionAnswer>;
 
+export type ToolOutputStream = "stdout" | "stderr";
+
 export type AgentEvent =
   | { type: "turn:start"; step: number }
   | { type: "message"; message: AgentMessage }
   | { type: "message:delta"; delta: string; accumulated: string }
   | { type: "tool:start"; call: ToolCall }
+  | {
+      type: "tool:output";
+      toolCallId: string;
+      name: string;
+      stream: ToolOutputStream;
+      chunk: string;
+    }
   | { type: "tool:end"; result: ToolResult }
   | { type: "question:ask"; request: QuestionRequest }
   | {

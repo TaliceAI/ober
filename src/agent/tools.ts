@@ -1,4 +1,9 @@
-import type { AskQuestionHandler, ToolCall, ToolResult } from "./types.ts";
+import type {
+  AskQuestionHandler,
+  ToolCall,
+  ToolOutputStream,
+  ToolResult,
+} from "./types.ts";
 
 export type ToolCategory =
   | "video"
@@ -9,11 +14,19 @@ export type ToolCategory =
   | "system"
   | "interaction";
 
+export interface ToolOutputChunk {
+  stream: ToolOutputStream;
+  chunk: string;
+}
+
+export type ToolOutputHandler = (chunk: ToolOutputChunk) => void;
+
 export interface ToolContext {
   sessionId: string;
   projectDir?: string;
   signal?: AbortSignal;
   askQuestion?: AskQuestionHandler;
+  onOutput?: ToolOutputHandler;
 }
 
 export interface AgentTool<

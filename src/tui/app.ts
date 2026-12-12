@@ -1,3 +1,4 @@
+import { resolve } from "node:path"
 import {
   BoxRenderable,
   ScrollBoxRenderable,
@@ -11,7 +12,7 @@ import {
   t,
   type CliRenderer,
 } from "@opentui/core"
-import { AgentLoop } from "../agent/index.ts"
+import { AgentLoop, createDefaultToolRegistry } from "../agent/index.ts"
 import { createDefaultModelManager } from "../models/index.ts"
 import { LoadingMessage } from "./loading.ts"
 import { theme } from "./theme.ts"
@@ -40,7 +41,12 @@ const INITIAL_PLAN: PlanStep[] = [
   { label: "4. Composite timeline & export MP4", stage: "pending" },
 ]
 
-export async function startTui(): Promise<void> {
+export interface StartTuiOptions {
+  projectDir?: string
+}
+
+export async function startTui(options?: StartTuiOptions): Promise<void> {
+  const projectDir = resolve(options?.projectDir ?? process.cwd())
   const modelManager = createDefaultModelManager()
   const defaultService = modelManager.getDefault()
   if (!defaultService) {
@@ -49,6 +55,8 @@ export async function startTui(): Promise<void> {
 
   const agent = new AgentLoop({
     provider: defaultService.provider,
+    projectDir,
+    tools: createDefaultToolRegistry(),
   })
 
   const sessionId = agent.memory.sessionId
@@ -102,20 +110,27 @@ export async function startTui(): Promise<void> {
     gap: 1,
   })
 
-  // Top Header: Logo + Session Info
+  // Top Header: Logo + Session Info + Project Directory
   const header = new BoxRenderable(renderer, {
     id: "header",
     width: "100%",
-    height: 5,
-    flexDirection: "row",
+    height: 6,
+    flexDirection: "column",
     justifyContent: "space-between",
-    alignItems: "center",
     paddingLeft: 2,
     paddingRight: 2,
     border: true,
     borderStyle: "rounded",
     borderColor: theme.border,
     backgroundColor: theme.surface,
+  })
+
+  const headerTopRow = new BoxRenderable(renderer, {
+    id: "header-top-row",
+    width: "100%",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   })
 
   const logoBlock = new BoxRenderable(renderer, {
@@ -145,8 +160,16 @@ export async function startTui(): Promise<void> {
     sessionInfoText.content = t`${fg(color)(`● ${label}`)}  ${bold(fg(theme.text)(sessionId))}\n${fg(theme.textMuted)(subtitle)}`
   }
 
-  header.add(logoBlock)
-  header.add(sessionInfoText)
+  const projectDirText = new TextRenderable(renderer, {
+    id: "project-dir",
+    content: t`${bold(fg(theme.accentSecondary)("Project:"))} ${fg(theme.textMuted)(projectDir)}`,
+    wrapMode: "char",
+  })
+
+  headerTopRow.add(logoBlock)
+  headerTopRow.add(sessionInfoText)
+  header.add(headerTopRow)
+  header.add(projectDirText)
 
   // Middle Workspace: Chat / Generation Feed
   const feedBox = new ScrollBoxRenderable(renderer, {
@@ -258,7 +281,7 @@ export async function startTui(): Promise<void> {
           if (activeStreamText) {
             activeStreamText.content = event.message.content
             activeStreamText = null
-          } else {
+          } else if (event.message.content.trim()) {
             appendMessage("assistant", event.message.content)
           }
         }

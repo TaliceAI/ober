@@ -1,11 +1,12 @@
-import type { ToolCall, ToolResult } from "./types.ts"
+import type { AskQuestionHandler, ToolCall, ToolResult } from "./types.ts"
 
-export type ToolCategory = "video" | "audio" | "text" | "render" | "filesystem" | "system"
+export type ToolCategory = "video" | "audio" | "text" | "render" | "filesystem" | "system" | "interaction"
 
 export interface ToolContext {
   sessionId: string
   projectDir?: string
   signal?: AbortSignal
+  askQuestion?: AskQuestionHandler
 }
 
 export interface AgentTool<TArgs extends Record<string, unknown> = Record<string, unknown>> {

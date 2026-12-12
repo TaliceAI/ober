@@ -52,12 +52,46 @@ export interface ModelProvider {
   }): Promise<ModelResponse>
 }
 
+export type QuestionType = "select" | "text"
+
+export interface QuestionOption {
+  label: string
+  description?: string
+  value?: string
+}
+
+export interface QuestionRequest {
+  id: string
+  question: string
+  type: QuestionType
+  options?: QuestionOption[]
+  placeholder?: string
+  defaultValue?: string
+  allowCustomAnswer?: boolean
+}
+
+export interface QuestionAnswer {
+  questionId: string
+  type: QuestionType
+  answer: string
+  selectedIndex?: number
+  selectedOption?: QuestionOption
+  cancelled?: boolean
+}
+
+export type AskQuestionHandler = (
+  request: QuestionRequest,
+  signal?: AbortSignal,
+) => Promise<QuestionAnswer>
+
 export type AgentEvent =
   | { type: "turn:start"; step: number }
   | { type: "message"; message: AgentMessage }
   | { type: "message:delta"; delta: string; accumulated: string }
   | { type: "tool:start"; call: ToolCall }
   | { type: "tool:end"; result: ToolResult }
+  | { type: "question:ask"; request: QuestionRequest }
+  | { type: "question:answered"; request: QuestionRequest; answer: QuestionAnswer }
   | { type: "guardrail:blocked"; reason: string; stage: "input" | "tool" | "output" }
   | { type: "turn:complete"; step: number; finalText: string }
   | { type: "error"; error: Error }

@@ -15,6 +15,7 @@ import {
 import { AgentLoop, createDefaultToolRegistry } from "../agent/index.ts"
 import { createDefaultModelManager } from "../models/index.ts"
 import { LoadingMessage } from "./loading.ts"
+import { createQuestionWidget, type QuestionWidget } from "./question-widget.ts"
 import { theme } from "./theme.ts"
 
 interface SessionItem {
@@ -46,7 +47,12 @@ export interface StartTuiOptions {
 }
 
 export async function startTui(options?: StartTuiOptions): Promise<void> {
-  const projectDir = resolve(options?.projectDir ?? process.cwd())
+  const projectDir = resolve(
+    options?.projectDir ??
+      process.env.INIT_CWD ??
+      process.env.npm_config_local_prefix ??
+      process.cwd(),
+  )
   const modelManager = createDefaultModelManager()
   const defaultService = modelManager.getDefault()
   if (!defaultService) {
@@ -71,13 +77,32 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
 
   let activeLoading: LoadingMessage | null = null
   let activeStreamText: TextRenderable | null = null
+  let activeQuestion: QuestionWidget | null = null
+  let isDestroyed = false
+  let activeTurnController: AbortController | null = null
 
   const clearLoading = () => {
     if (!activeLoading) return
     activeLoading.stop()
-    feedBox.remove(activeLoading.element)
-    activeLoading.destroy()
+    if (!isDestroyed) {
+      feedBox.remove(activeLoading.element)
+      activeLoading.destroy()
+    }
     activeLoading = null
+  }
+
+  const clearActiveQuestion = () => {
+    if (!activeQuestion) return
+    const widget = activeQuestion
+    activeQuestion = null
+    if (!isDestroyed) {
+      mainArea.remove(widget.element)
+    }
+    widget.destroy()
+    if (!isDestroyed) {
+      mainArea.add(inputWrapper)
+      chatInput.focus()
+    }
   }
 
   const renderer: CliRenderer = await createCliRenderer({
@@ -85,7 +110,20 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     targetFps: 60,
     backgroundColor: theme.bg,
     useMouse: true,
-    onDestroy: () => clearLoading(),
+    onDestroy: () => {
+      isDestroyed = true
+      activeTurnController?.abort()
+      clearActiveQuestion()
+      clearLoading()
+      agent.close("tui-exit")
+    },
+  })
+
+  process.once("exit", () => {
+    agent.close("process-exit")
+    if (agent.logger) {
+      process.stdout.write(`Session log saved: ${agent.logger.filePath}\n`)
+    }
   })
 
   // Root horizontal split: Main Area (60%) | Sidebar (40%)
@@ -258,6 +296,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
 
   // Subscribe TUI workspace & header to AgentLoop events
   agent.onEvent((event) => {
+    if (isDestroyed) return
     switch (event.type) {
       case "turn:start":
         activeStreamText = null
@@ -289,10 +328,17 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       case "tool:start":
         clearLoading()
         activeStreamText = null
+        if (event.call.name === "ask_question") {
+          setStatus("WAITING FOR INPUT", theme.accentSecondary)
+          break
+        }
         setStatus(`TOOL: ${event.call.name}`, theme.accentSecondary)
         appendMessage("tool", `Running ${event.call.name}(${JSON.stringify(event.call.args)})`)
         break
       case "tool:end":
+        if (event.result.name === "ask_question" && event.result.ok) {
+          break
+        }
         appendMessage(
           event.result.ok ? "tool" : "error",
           event.result.ok
@@ -369,19 +415,62 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
 
       chatInput.clear()
       isRunning = true
+      const turnController = new AbortController()
+      activeTurnController = turnController
 
       agent
-        .runTurn(value)
+        .runTurn(value, { signal: turnController.signal })
         .catch(() => {
           // Error already emitted via agent.onEvent("error")
         })
         .finally(() => {
+          if (activeTurnController === turnController) {
+            activeTurnController = null
+          }
           isRunning = false
         })
     },
   })
 
   inputWrapper.add(chatInput)
+
+  agent.setAskQuestionHandler(async (request, signal) => {
+    if (isDestroyed) {
+      return {
+        questionId: request.id,
+        type: request.type,
+        answer: "",
+        cancelled: true,
+      }
+    }
+
+    clearLoading()
+    activeStreamText = null
+    setStatus("WAITING FOR INPUT", theme.accentSecondary)
+
+    const widget = createQuestionWidget(renderer, request, signal)
+    activeQuestion = widget
+    mainArea.remove(inputWrapper)
+    mainArea.add(widget.element)
+    widget.focus()
+
+    let resolvedAnswer: Awaited<typeof widget.promise> | null = null
+    try {
+      resolvedAnswer = await widget.promise
+      return resolvedAnswer
+    } finally {
+      clearActiveQuestion()
+      if (!isDestroyed && resolvedAnswer) {
+        appendMessage("assistant", request.question, "Gaffer · Question")
+        appendMessage(
+          "user",
+          resolvedAnswer.cancelled ? "(Cancelled)" : resolvedAnswer.answer,
+          "You · Answer",
+        )
+        showLoading("Continuing")
+      }
+    }
+  })
 
   mainArea.add(header)
   mainArea.add(feedBox)
@@ -495,11 +584,13 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   modelManager
     .checkHealth(defaultService.id)
     .then((health) => {
+      if (isDestroyed) return
       if (health.ok) {
         setStatus("READY", theme.success)
+        const logHint = agent.logger ? `\nSession log (written on exit): ${agent.logger.filePath}` : ""
         appendMessage(
           "system",
-          `Connected to ${defaultService.provider.name} (${health.latencyMs}ms). Describe a video to start.`,
+          `Connected to ${defaultService.provider.name} (${health.latencyMs}ms). Describe a video to start.${logHint}`,
         )
       } else {
         setStatus("OFFLINE", "#f7768e")
@@ -511,6 +602,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       }
     })
     .catch((err) => {
+      if (isDestroyed) return
       setStatus("OFFLINE", "#f7768e")
       appendMessage("error", err instanceof Error ? err.message : String(err), "Model Service")
     })

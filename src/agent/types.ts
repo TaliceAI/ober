@@ -7,6 +7,7 @@ export interface AgentMessage {
   createdAt: number
   toolCallId?: string
   toolName?: string
+  toolCalls?: ToolCall[]
   metadata?: Record<string, unknown>
 }
 

@@ -5,11 +5,14 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "bun run index.ts"
+    "dev": "bun run index.ts",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@types/node": "^26.6.12"
+    "@types/node": "^26.6.12",
+    "prettier": "^3.10.2"
   },
   "peerDependencies": {
     "typescript": "^5"

@@ -1,5 +1,10 @@
 import type { ModelProvider } from "../agent/types.ts"
-import { DEFAULT_OLLAMA_MODEL, OllamaProvider, type OllamaProviderConfig } from "./ollama.ts"
+import {
+  DEFAULT_OLLAMA_MODEL,
+  DEFAULT_OLLAMA_THINK,
+  OllamaProvider,
+  type OllamaProviderConfig,
+} from "./ollama.ts"
 import type {
   ManagedModelService,
   ModelLocality,
@@ -90,6 +95,7 @@ export function createDefaultModelManager(ollamaConfig?: OllamaProviderConfig): 
   const manager = new ModelManager()
   const ollama = new OllamaProvider({
     model: DEFAULT_OLLAMA_MODEL,
+    think: DEFAULT_OLLAMA_THINK,
     ...ollamaConfig,
   })
 

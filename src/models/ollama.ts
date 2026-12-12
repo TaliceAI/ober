@@ -8,12 +8,14 @@ import type { ModelServiceHealth } from "./types.ts";
 
 export const DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434";
 export const DEFAULT_OLLAMA_MODEL = "qwen3.5:4b-mlx";
+export type OllamaThinkingLevel = boolean | "low" | "medium" | "high";
+export const DEFAULT_OLLAMA_THINK: OllamaThinkingLevel = "low";
 
 export interface OllamaProviderConfig {
   model?: string;
   baseUrl?: string;
   temperature?: number;
-  think?: boolean;
+  think?: OllamaThinkingLevel;
 }
 
 interface OllamaToolCall {
@@ -46,7 +48,7 @@ export class OllamaProvider implements ModelProvider {
   readonly model: string;
   readonly baseUrl: string;
   private readonly temperature?: number;
-  private readonly think?: boolean;
+  private readonly think: OllamaThinkingLevel;
 
   constructor(config?: OllamaProviderConfig) {
     this.model = config?.model ?? DEFAULT_OLLAMA_MODEL;
@@ -54,7 +56,7 @@ export class OllamaProvider implements ModelProvider {
       DEFAULT_OLLAMA_HOST;
     this.baseUrl = rawHost.replace(/\/+$/, "");
     this.temperature = config?.temperature;
-    this.think = config?.think;
+    this.think = config?.think ?? DEFAULT_OLLAMA_THINK;
     this.name = `ollama:${this.model}`;
   }
 

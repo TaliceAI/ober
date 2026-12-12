@@ -325,6 +325,16 @@ export class AgentLoop {
             projectDir: this.projectDir,
             signal: options?.signal,
             askQuestion: this.createToolAskQuestionHandler(step),
+            onOutput: ({ stream, chunk }) => {
+              if (!chunk) return;
+              this.emit({
+                type: "tool:output",
+                toolCallId: call.id,
+                name: call.name,
+                stream,
+                chunk,
+              });
+            },
           });
           this.logger?.debug("tool:result", {
             step,

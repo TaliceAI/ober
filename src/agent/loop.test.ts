@@ -198,6 +198,54 @@ describe("default tool registry", () => {
     expect(output.exitCode).toBe(0);
     expect(output.stdout.trim()).toBe("hello-gaffer");
   });
+
+  it("streams stdout and stderr incrementally while run_command is executing", async () => {
+    const registry = createDefaultToolRegistry();
+    const streamed: Array<{
+      stream: "stdout" | "stderr";
+      chunk: string;
+      time: number;
+    }> = [];
+
+    const res = await registry.execute(
+      {
+        id: "tc_stream",
+        name: "run_command",
+        args: {
+          command:
+            "echo tick-1; echo err-1 >&2; sleep 0.12; echo tick-2; echo err-2 >&2",
+        },
+      },
+      {
+        sessionId: "ses_test",
+        onOutput: ({ stream, chunk }) => {
+          streamed.push({ stream, chunk, time: performance.now() });
+        },
+      },
+    );
+
+    expect(res.ok).toBe(true);
+    const stdoutText = streamed
+      .filter((item) => item.stream === "stdout")
+      .map((item) => item.chunk)
+      .join("");
+    const stderrText = streamed
+      .filter((item) => item.stream === "stderr")
+      .map((item) => item.chunk)
+      .join("");
+
+    expect(stdoutText).toContain("tick-1");
+    expect(stdoutText).toContain("tick-2");
+    expect(stderrText).toContain("err-1");
+    expect(stderrText).toContain("err-2");
+
+    // Verify first output arrived noticeably before the second tick (streaming, not buffered until exit)
+    const firstTick = streamed.find((item) => item.chunk.includes("tick-1"));
+    const secondTick = streamed.find((item) => item.chunk.includes("tick-2"));
+    expect(firstTick).toBeDefined();
+    expect(secondTick).toBeDefined();
+    expect(secondTick!.time - firstTick!.time).toBeGreaterThanOrEqual(50);
+  });
 });
 
 describe("AgentLoop multi-step tool execution", () => {
@@ -342,5 +390,84 @@ describe("AgentLoop multi-step tool execution", () => {
           e.reason.includes("Write forbidden"),
       ),
     ).toBe(true);
+  });
+
+  it("emits tool:output events between tool:start and tool:end during local command execution", async () => {
+    const projectDir = await createTempDir("talice-gaffer-stream-proj-");
+    const events: AgentEvent[] = [];
+    let callCount = 0;
+
+    const provider: ModelProvider = {
+      name: "mock-provider",
+      async generate(): Promise<ModelResponse> {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            text: "",
+            done: false,
+            toolCalls: [
+              {
+                id: "call_cmd",
+                name: "run_command",
+                args: {
+                  command: "echo building-frame-1; echo progress-err >&2",
+                },
+              },
+            ],
+          };
+        }
+        return { text: "Render complete.", done: true };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createDefaultToolRegistry(),
+      logger: false,
+    });
+    loop.onEvent((event) => events.push(event));
+
+    const result = await loop.runTurn("Run a local command.");
+    expect(result.ok).toBe(true);
+
+    const startIdx = events.findIndex(
+      (e) => e.type === "tool:start" && e.call.id === "call_cmd",
+    );
+    const endIdx = events.findIndex(
+      (e) => e.type === "tool:end" && e.result.toolCallId === "call_cmd",
+    );
+    const outputEvents = events
+      .map((event, idx) => ({ event, idx }))
+      .filter(
+        (
+          entry,
+        ): entry is {
+          event: Extract<AgentEvent, { type: "tool:output" }>;
+          idx: number;
+        } =>
+          entry.event.type === "tool:output" &&
+          entry.event.toolCallId === "call_cmd",
+      );
+
+    expect(startIdx).toBeGreaterThanOrEqual(0);
+    expect(endIdx).toBeGreaterThan(startIdx);
+    expect(outputEvents.length).toBeGreaterThan(0);
+    for (const { idx } of outputEvents) {
+      expect(idx).toBeGreaterThan(startIdx);
+      expect(idx).toBeLessThan(endIdx);
+    }
+
+    const combinedStdout = outputEvents
+      .filter(({ event }) => event.stream === "stdout")
+      .map(({ event }) => event.chunk)
+      .join("");
+    const combinedStderr = outputEvents
+      .filter(({ event }) => event.stream === "stderr")
+      .map(({ event }) => event.chunk)
+      .join("");
+
+    expect(combinedStdout).toContain("building-frame-1");
+    expect(combinedStderr).toContain("progress-err");
   });
 });

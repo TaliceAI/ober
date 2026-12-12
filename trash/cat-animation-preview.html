@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cute Cat Animation Preview - Talice Gaffer Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #76b84f 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Comic Sans MS', cursive, sans-serif;
+            overflow: hidden;
+        }
+
+        .scene {
+            width: 600px;
+            height: 400px;
+            position: relative;
+            background: linear-gradient(to bottom, #87CEEB 0%, #98FB98 100%);
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+
+        .sun {
+            position: absolute;
+            top: -50px;
+            right: -80px;
+            width: 80px;
+            height: 80px;
+            background: radial-gradient(circle, #FFD700 40%, #FFA500 100%);
+            border-radius: 50%;
+            box-shadow: 0 0 60px rgba(255, 215, 0, 0.8);
+        }
+
+        .cloud {
+            position: absolute;
+            background: white;
+            border-radius: 50%;
+            opacity: 0.9;
+            animation: float 20s linear infinite;
+        }
+
+        .cloud::before, .cloud::after {
+            content: '';
+            position: absolute;
+            background: white;
+            border-radius: 50%;
+        }
+
+        .cloud:nth-child(1) { top: 40px; left: -200px; width: 120px; height: 60px; animation-duration: 25s; }
+        .cloud:nth-child(1)::before, .cloud:nth-child(1)::after { display: none; }
+
+        .cloud:nth-child(2) { top: 80px; right: -150px; width: 90px; height: 50px; animation-duration: 28s; animation-delay: -10s; }
+        .cloud:nth-child(2)::before, .cloud:nth-child(2)::after { display: none; }
+
+        .grass {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            height: 100px;
+            background: linear-gradient(to bottom, #4CAF50 60%, #8BC34A 100%);
+        }
+
+        .cat {
+            position: absolute;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 200px;
+            height: 160px;
+            font-size: 140px;
+        }
+
+        .cat-body {
+            position: relative;
+            font-family: 'Comic Sans MS', cursive, sans-serif;
+            animation: bounce 1s ease-in-out infinite alternate;
+        }
+
+        .body {
+            color: #2C3E50;
+            animation: bounce 1s ease-in-out infinite alternate;
+            text-shadow: 3px 3px 2px rgba(255,255,255,0.4);
+        }
+
+        .head {
+            position: absolute;
+            top: -80px;
+            left: 60px;
+            font-size: 120px;
+            animation: tilt 3s ease-in-out infinite alternate;
+        }
+
+        .ear-left, .ear-right {
+            display: inline-block;
+            color: #8B4513;
+            font-size: 60px;
+            line-height: 1;
+            position: absolute;
+            top: -60px;
+        }
+
+        .ear-left { left: 20px; transform: rotate(-20deg); }
+        .ear-right { right: 20px; transform: rotate(20deg); }
+
+        .face {
+            position: absolute;
+            top: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 70px;
+            line-height: 1;
+            animation: blink 4s ease-in-out infinite;
+        }
+
+        .eye-left, .eye-right {
+            position: absolute;
+            color: #2C3E50;
+            font-size: 40px;
+        }
+
+        .eye-left { left: 35%; }
+        .eye-right { right: 35%; }
+        .eye-blink { display: inline; }
+
+        .nose {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #E91E63;
+            font-size: 30px;
+        }
+
+        .mouth {
+            position: absolute;
+            top: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #2C3E50;
+            font-size: 25px;
+            animation: smile 3s ease-in-out infinite alternate;
+        }
+
+        .eye-blink { display: inline; }
+
+        .face.blink .eye-blink { display: none; }
+        .face.blink .mouth { content: ''; }
+
+        .tail {
+            position: absolute;
+            bottom: 40px;
+            right: -60px;
+            font-size: 70px;
+            color: #8B4513;
+            animation: tail-wag 0.5s ease-in-out infinite alternate;
+        }
+
+        .leg-left, .leg-right {
+            position: absolute;
+            bottom: 40px;
+            font-size: 60px;
+        }
+
+        .leg-left { left: 20px; animation: move-legs 1.5s ease-in-out infinite alternate; }
+        .leg-right { right: 20px; animation: move-legs 1.5s ease-in-out infinite alternate-reverse; }
+
+        .subtitle-container {
+            position: absolute;
+            bottom: -80px;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+        }
+
+        .subtitle {
+            background: rgba(255, 255, 255, 0.95);
+            padding: 15px 30px;
+            border-radius: 25px;
+            color: #667eea;
+            font-size: 24px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            opacity: 0;
+            transform: scale(0.8) translateY(20px);
+            transition: all 0.5s ease-in-out;
+        }
+
+        .subtitle.show {
+            opacity: 1;
+            transform: scale(1) translateY(0);
+        }
+
+        @keyframes float {
+            from { left: -150px; }
+            to { left: 100%; }
+        }
+
+        @keyframes bounce {
+            0% { transform: translateY(0); }
+            50% { transform: translateY(-20px); }
+            100% { transform: translateY(0); }
+        }
+
+        @keyframes tilt {
+            0% { transform: rotateY(0deg); }
+            50% { transform: rotateY(15deg); }
+            100% { transform: rotateY(0deg); }
+        }
+
+        @keyframes blink {
+            0%, 90% { display: inline; }
+            95%, 100% { display: none; }
+        }
+
+        @keyframes smile {
+            0%, 100% { content: '😊'; }
+            50% { content: '😸'; }
+        }
+
+        @keyframes tail-wag {
+            0% { transform: rotate(-15deg); }
+            50% { transform: rotate(15deg); }
+            100% { transform: rotate(-15deg); }
+        }
+
+        @keyframes move-legs {
+            0% { transform: translateX(0); }
+            50% { transform: translateX(15px) translateY(-10px); }
+            100% { transform: translateX(0); }
+        }
+
+        .title-overlay {
+            position: absolute;
+            top: -60px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 48px;
+            color: white;
+            text-shadow: 2px 2px 4px rgba(102, 126, 234, 0.4);
+            animation: fade-in 2s ease-out;
+        }
+
+        @keyframes fade-in {
+            from { opacity: 0; transform: translateX(-50%) scale(0.5); }
+            to { opacity: 1; transform: translateX(-50%) scale(1); }
+        }
+    </style>
+</head>
+<body>
+    <div class="scene">
+        <div class="sun"></div>
+        <div class="cloud cloud-1"></div>
+        <div class="cloud cloud-2"></div>
+        
+        <div class="title-overlay">Meow! 😺</div>
+        
+        <div class="grass"></div>
+        
+        <div class="cat" id="cat">
+            <div class="cat-body">
+                <div class="head">
+                    <div class="ear-left">🐱</div>
+                    <div class="ear-right">🐱</div>
+                    <div class="face" id="face">
+                        <span class="eye-open eye-left open">👀</span>
+                        <span class="eye-blink eye-right open">👀</span>
+                        <div class="nose">🐻</div>
+                        <div class="mouth">😊</div>
+                    </div>
+                    <div class="eye-blink"></div>
+                </div>
+            </div>
+            <div class="tail" id="tail">🦌</div>
+            <div class="leg-left">🐾</div>
+            <div class="leg-right">🐾</div>
+        </div>
+        
+        <div class="subtitle-container" id="subtitles">
+            <div class="subtitle show">Meow! Say hello to your favorite kitty!</div>
+        </div>
+    </div>
+
+    <script>
+        const cat = document.getElementById('cat');
+        const tail = document.getElementById('tail');
+        const face = document.getElementById('face');
+        const subtitles = document.getElementById('subtitles');
+        
+        const phrases = [
+            {text: "Meow! Say hello to your favorite kitty!", delay: 1000},
+            {text: "*Washes face*", delay: 3500, expression: '😺'},
+            {text: "Purr... Purr... Meow!", delay: 6500, expression: '😸'},
+            {text: "Time for some naps!", delay: 9500}
+        ];
+        
+        let phraseIndex = 0;
+        
+        function speak(text) {
+            const currentSub = subtitles.querySelector('.show');
+            if (currentSub) {
+                currentSub.classList.remove('show');
+                setTimeout(() => currentSub.style.display = 'none', 500);
+            }
+            
+            const newSub = document.createElement('div');
+            newSub.className = 'subtitle';
+            newSub.textContent = text;
+            subtitles.appendChild(newSub);
+            newSub.classList.add('show');
+        }
+        
+        function changeExpressions() {
+            const expression = phrases[phraseIndex % phrases.length].expression || '';
+            
+            if (expression) face.innerHTML = expression;
+            
+            setTimeout(() => {
+                cat.appendChild(document.createElement('div'));
+                cat.lastElementChild.className = 'body';
+                cat.lastElementChild.textContent = '😺';
+            }, 200);
+        }
+        
+        function animate() {
+            const time = Date.now();
+            
+            if (phrases[phraseIndex].delay && time > phrases[phraseIndex].delay) {
+                changeExpressions();
+                tail.style.animationDuration = '0.3s';
+            }
+            
+            if (Math.random() > 0.7) {
+                face.classList.add('blink');
+                setTimeout(() => face.classList.remove('blink'), 100);
+            }
+            
+            requestAnimationFrame(animate);
+        }
+        
+        speak(phrases[phraseIndex].text);
+        changeExpressions();
+        animate();
+    </script>
+</body>
+</html>

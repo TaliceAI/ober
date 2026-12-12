@@ -29,4 +29,14 @@ The `/workspaces` folder is containing sample data to test the harness in differ
 
 ## Testing and verification
 
+### Code level testing
+
 Use `bun test` to run tests after finish and `bunx tsc --noEmit`
+
+### Test prompts
+
+To test the harness till completion, here's a list of short initial prompts that are expected to produce an asset:
+
+- Create a video about factoring integets and why it's a hard problem. Make it fit to at most 60 seconds.
+- Create a video about Hungarian wine culture, popular wines in the region and why spritzer is the best dring ever invented.
+- Create a video for instagram about 5 fun rare facts about cats.

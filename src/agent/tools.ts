@@ -4,6 +4,7 @@ export type ToolCategory = "video" | "audio" | "text" | "render" | "filesystem" 
 
 export interface ToolContext {
   sessionId: string
+  projectDir?: string
   signal?: AbortSignal
 }
 

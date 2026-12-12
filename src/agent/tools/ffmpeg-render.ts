@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { assertPathWithinProject } from "../guardrails/path-guard.ts";
 import type { AgentTool } from "../tools.ts";
 
@@ -67,6 +68,9 @@ export const ffmpegRenderTool: AgentTool<FfmpegRenderArgs> = {
         stdio: ["ignore", "pipe", "pipe"],
       });
 
+      const stdoutDecoder = new StringDecoder("utf8");
+      const stderrDecoder = new StringDecoder("utf8");
+
       let stdout = "";
       let stderr = "";
       let timedOut = false;
@@ -83,16 +87,28 @@ export const ffmpegRenderTool: AgentTool<FfmpegRenderArgs> = {
       };
       ctx.signal?.addEventListener("abort", onAbort, { once: true });
 
-      child.stdout.on("data", (chunk: Buffer) => {
+      const pushStdout = (text: string) => {
+        if (!text) return;
         if (stdout.length < MAX_OUTPUT_CHARS) {
-          stdout += chunk.toString("utf8");
+          stdout += text;
         }
+        ctx.onOutput?.({ stream: "stdout", chunk: text });
+      };
+
+      const pushStderr = (text: string) => {
+        if (!text) return;
+        if (stderr.length < MAX_OUTPUT_CHARS) {
+          stderr += text;
+        }
+        ctx.onOutput?.({ stream: "stderr", chunk: text });
+      };
+
+      child.stdout.on("data", (chunk: Buffer) => {
+        pushStdout(stdoutDecoder.write(chunk));
       });
 
       child.stderr.on("data", (chunk: Buffer) => {
-        if (stderr.length < MAX_OUTPUT_CHARS) {
-          stderr += chunk.toString("utf8");
-        }
+        pushStderr(stderrDecoder.write(chunk));
       });
 
       child.on("error", (err) => {
@@ -108,6 +124,8 @@ export const ffmpegRenderTool: AgentTool<FfmpegRenderArgs> = {
       child.on("close", (code) => {
         clearTimeout(timer);
         ctx.signal?.removeEventListener("abort", onAbort);
+        pushStdout(stdoutDecoder.end());
+        pushStderr(stderrDecoder.end());
         if (code !== 0) {
           rejectPromise(
             new Error(

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import type { AgentTool } from "../tools.ts";
 
 export interface ProbeMediaArgs extends Record<string, unknown> {
@@ -44,17 +45,26 @@ export const probeMediaTool: AgentTool<ProbeMediaArgs> = {
         { stdio: ["ignore", "pipe", "pipe"] },
       );
 
+      const stdoutDecoder = new StringDecoder("utf8");
+      const stderrDecoder = new StringDecoder("utf8");
+
       let stdout = "";
       let stderr = "";
 
       const onAbort = () => child.kill("SIGTERM");
       ctx.signal?.addEventListener("abort", onAbort, { once: true });
 
+      const pushStderr = (text: string) => {
+        if (!text) return;
+        stderr += text;
+        ctx.onOutput?.({ stream: "stderr", chunk: text });
+      };
+
       child.stdout.on("data", (chunk: Buffer) => {
-        stdout += chunk.toString("utf8");
+        stdout += stdoutDecoder.write(chunk);
       });
       child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString("utf8");
+        pushStderr(stderrDecoder.write(chunk));
       });
 
       child.on("error", (err) => {
@@ -68,6 +78,8 @@ export const probeMediaTool: AgentTool<ProbeMediaArgs> = {
 
       child.on("close", (code) => {
         ctx.signal?.removeEventListener("abort", onAbort);
+        stdout += stdoutDecoder.end();
+        pushStderr(stderrDecoder.end());
         if (code !== 0) {
           rejectPromise(
             new Error(

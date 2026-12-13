@@ -78,11 +78,150 @@ interface OllamaChatResponse {
   eval_count?: number;
 }
 
+interface OllamaTagModelEntry {
+  name: string;
+  model?: string;
+  size?: number;
+  details?: {
+    family?: string;
+    families?: string[] | null;
+    parameter_size?: string;
+    quantization_level?: string;
+  };
+  capabilities?: string[];
+}
+
 interface OllamaTagsResponse {
-  models?: Array<{
-    name: string;
-    model?: string;
-  }>;
+  models?: OllamaTagModelEntry[];
+}
+
+export interface OllamaModelInfo {
+  name: string;
+  size?: number;
+  family?: string;
+  parameterSize?: string;
+  quantizationLevel?: string;
+  capabilities?: string[];
+  isTextModel: boolean;
+}
+
+export interface OllamaDiscoveryResult {
+  installed: boolean;
+  running: boolean;
+  baseUrl: string;
+  models: OllamaModelInfo[];
+  textModels: OllamaModelInfo[];
+  detail?: string;
+}
+
+const OLLAMA_EMBEDDING_NAME_RE =
+  /(?:^|[-_/:])(embed|embedding|bge|e5|gte|minilm|rerank|arctic-embed)/i;
+const OLLAMA_EMBEDDING_FAMILY_RE = /(?:bert|embed)/i;
+
+export function isOllamaTextModel(entry: {
+  name: string;
+  details?: { family?: string; families?: string[] | null };
+  capabilities?: string[];
+}): boolean {
+  if (Array.isArray(entry.capabilities) && entry.capabilities.length > 0) {
+    const normalized = entry.capabilities.map((cap) => cap.toLowerCase());
+    if (normalized.includes("completion")) {
+      return true;
+    }
+    if (normalized.includes("embedding")) {
+      return false;
+    }
+  }
+
+  if (OLLAMA_EMBEDDING_NAME_RE.test(entry.name)) {
+    return false;
+  }
+
+  const family = entry.details?.family ?? "";
+  if (family && OLLAMA_EMBEDDING_FAMILY_RE.test(family)) {
+    return false;
+  }
+
+  return true;
+}
+
+function toOllamaModelInfo(entry: OllamaTagModelEntry): OllamaModelInfo {
+  return {
+    name: entry.name,
+    size: entry.size,
+    family: entry.details?.family || undefined,
+    parameterSize: entry.details?.parameter_size || undefined,
+    quantizationLevel: entry.details?.quantization_level || undefined,
+    capabilities: entry.capabilities,
+    isTextModel: isOllamaTextModel(entry),
+  };
+}
+
+export async function discoverOllama(options?: {
+  baseUrl?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  checkBinary?: () => boolean;
+}): Promise<OllamaDiscoveryResult> {
+  const rawHost =
+    options?.baseUrl ?? process.env.OLLAMA_HOST ?? DEFAULT_OLLAMA_HOST;
+  const baseUrl = rawHost.replace(/\/+$/, "");
+  const timeoutMs = options?.timeoutMs ?? 2500;
+  const checkBinary =
+    options?.checkBinary ?? (() => Boolean(Bun.which("ollama")));
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timer =
+    timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    const response = await fetch(`${baseUrl}/api/tags`, {
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Ollama /api/tags failed (${response.status})`);
+    }
+    const data = (await response.json()) as OllamaTagsResponse;
+    const models = (data.models ?? []).map(toOllamaModelInfo);
+    const textModels = models.filter((model) => model.isTextModel);
+    return {
+      installed: true,
+      running: true,
+      baseUrl,
+      models,
+      textModels,
+      detail:
+        textModels.length > 0
+          ? `${textModels.length} text model${textModels.length === 1 ? "" : "s"} available`
+          : "Ollama running, no text models installed",
+    };
+  } catch (err) {
+    const installed = checkBinary();
+    const reason = err instanceof Error ? err.message : String(err);
+    if (installed) {
+      return {
+        installed: true,
+        running: false,
+        baseUrl,
+        models: [],
+        textModels: [],
+        detail: `Ollama installed, server not running (${baseUrl})`,
+      };
+    }
+    return {
+      installed: false,
+      running: false,
+      baseUrl,
+      models: [],
+      textModels: [],
+      detail: `Ollama not installed (${reason})`,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+    options?.signal?.removeEventListener("abort", onExternalAbort);
+  }
 }
 
 export class OllamaProvider implements ModelProvider {
@@ -321,13 +460,23 @@ export class OllamaProvider implements ModelProvider {
     });
   }
 
-  async listModels(signal?: AbortSignal): Promise<string[]> {
+  async listModelInfos(signal?: AbortSignal): Promise<OllamaModelInfo[]> {
     const response = await fetch(`${this.baseUrl}/api/tags`, { signal });
     if (!response.ok) {
       throw new Error(`Ollama /api/tags failed (${response.status})`);
     }
     const data = (await response.json()) as OllamaTagsResponse;
-    return (data.models ?? []).map((m) => m.name);
+    return (data.models ?? []).map(toOllamaModelInfo);
+  }
+
+  async listModels(signal?: AbortSignal): Promise<string[]> {
+    const models = await this.listModelInfos(signal);
+    return models.map((m) => m.name);
+  }
+
+  async listTextModels(signal?: AbortSignal): Promise<OllamaModelInfo[]> {
+    const models = await this.listModelInfos(signal);
+    return models.filter((m) => m.isTextModel);
   }
 
   async healthCheck(signal?: AbortSignal): Promise<ModelServiceHealth> {

@@ -1,4 +1,9 @@
 import type {
+  ConfiguredMediaModel,
+  CredentialSource,
+  HarnessProviderType,
+} from "../config/types.ts";
+import type {
   AskQuestionHandler,
   ToolCall,
   ToolOutputStream,
@@ -7,12 +12,41 @@ import type {
 
 export type ToolCategory =
   | "video"
+  | "image"
   | "audio"
+  | "media"
   | "text"
   | "render"
   | "filesystem"
   | "system"
   | "interaction";
+
+export interface ConfiguredModelsSnapshot {
+  harnessModel: {
+    provider: HarnessProviderType;
+    model: string;
+    locality: "local" | "remote";
+  };
+  providers: {
+    ollama: {
+      baseUrl: string;
+    };
+    vercel: {
+      baseUrl: string;
+      configured: boolean;
+      keySource: CredentialSource;
+    };
+  };
+  mediaModels: ConfiguredMediaModel[];
+}
+
+export interface MediaRuntimeAccess {
+  getConfiguredModels: () =>
+    ConfiguredModelsSnapshot | Promise<ConfiguredModelsSnapshot>;
+  getVercelCredentials?: () =>
+    | { apiKey?: string; baseUrl: string }
+    | Promise<{ apiKey?: string; baseUrl: string }>;
+}
 
 export interface ToolOutputChunk {
   stream: ToolOutputStream;
@@ -27,6 +61,7 @@ export interface ToolContext {
   signal?: AbortSignal;
   askQuestion?: AskQuestionHandler;
   onOutput?: ToolOutputHandler;
+  mediaRuntime?: MediaRuntimeAccess;
 }
 
 export interface AgentTool<

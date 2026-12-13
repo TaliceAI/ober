@@ -1,4 +1,5 @@
 import type { ModelProvider } from "../agent/types.ts";
+import type { ConfiguredMediaModel } from "../config/types.ts";
 import {
   DEFAULT_OLLAMA_MODEL,
   DEFAULT_OLLAMA_THINK,
@@ -15,6 +16,15 @@ import type {
 export class ModelManager {
   private readonly services = new Map<string, ManagedModelService>();
   private defaultServiceId?: string;
+  private mediaModels: ConfiguredMediaModel[] = [];
+
+  setMediaModels(models: ConfiguredMediaModel[]): void {
+    this.mediaModels = models.map((model) => ({ ...model }));
+  }
+
+  getMediaModels(): ConfiguredMediaModel[] {
+    return this.mediaModels.map((model) => ({ ...model }));
+  }
 
   register(
     service: ManagedModelService,

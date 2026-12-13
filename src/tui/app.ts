@@ -7,15 +7,26 @@ import {
   bold,
   createCliRenderer,
   defaultTextareaKeyBindings,
-  dim,
   fg,
   t,
   type CliRenderer,
+  type KeyEvent,
 } from "@opentui/core";
 import { AgentLoop, createDefaultToolRegistry } from "../agent/index.ts";
-import { createDefaultModelManager } from "../models/index.ts";
+import {
+  ModelSelectionService,
+  type ManagedModelService,
+} from "../models/index.ts";
+import { GafferHeader, type HeaderMenuAction } from "./header.ts";
+import {
+  AboutModal,
+  HelpModal,
+  type ActiveModalController,
+} from "./info-modals.ts";
 import { LoadingMessage } from "./loading.ts";
+import { ModelConfigModal } from "./model-modal.ts";
 import { PlanPanel } from "./plan-panel.ts";
+import { ProjectFilesPanel } from "./project-files-panel.ts";
 import {
   createQuestionWidget,
   type QuestionWidget,
@@ -23,15 +34,19 @@ import {
 import { theme } from "./theme.ts";
 import { ToolExecutionWidget } from "./tool-output.ts";
 
-interface SessionItem {
-  id: string;
-  title: string;
-  updatedAt: string;
-  active?: boolean;
-}
-
 export interface StartTuiOptions {
   projectDir?: string;
+  configDir?: string;
+  modelSelectionService?: ModelSelectionService;
+}
+
+const FOCUSED_INPUT_HINT =
+  " Esc: menu keys (m/a/h) · Alt/Ctrl+Enter: send · Ctrl+C: quit ";
+const BLURRED_INPUT_HINT =
+  " Menu mode: m=Model · a=About · h=Help · i/Enter: type ";
+
+function formatModelLabel(service: ManagedModelService): string {
+  return service.provider.name;
 }
 
 export async function startTui(options?: StartTuiOptions): Promise<void> {
@@ -41,48 +56,37 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       process.env.npm_config_local_prefix ??
       process.cwd(),
   );
-  const modelManager = createDefaultModelManager();
-  const defaultService = modelManager.getDefault();
-  if (!defaultService) {
-    throw new Error("No default model service configured");
-  }
+
+  const modelSelectionService =
+    options?.modelSelectionService ??
+    new ModelSelectionService({
+      configDir: options?.configDir,
+    });
+  const { init: configInit, state: initialModelState } =
+    await modelSelectionService.initialize();
+
+  let activeService: ManagedModelService = initialModelState.activeService;
 
   const agent = new AgentLoop({
-    provider: defaultService.provider,
+    provider: activeService.provider,
     projectDir,
     tools: createDefaultToolRegistry(),
+    mediaRuntime: modelSelectionService.getMediaRuntimeAccess(),
   });
 
   const sessionId = agent.memory.sessionId;
-  const modelLabel = `${defaultService.locality}:${defaultService.model}`;
-
-  const sessions: SessionItem[] = [
-    {
-      id: sessionId,
-      title: "Active video generation session",
-      updatedAt: "now",
-      active: true,
-    },
-    {
-      id: "ses_013",
-      title: "Vertical reel: AI workflow demo",
-      updatedAt: "2h ago",
-    },
-    {
-      id: "ses_012",
-      title: "Logo sting + synth audio bed",
-      updatedAt: "yesterday",
-    },
-    { id: "ses_011", title: "Explainer intro storyboard", updatedAt: "3d ago" },
-  ];
 
   let activeLoading: LoadingMessage | null = null;
   let activeStreamText: TextRenderable | null = null;
   let activeQuestion: QuestionWidget | null = null;
+  let activeModal: ActiveModalController | null = null;
+  let activeModalKind: HeaderMenuAction | null = null;
   let planPanel: PlanPanel | null = null;
+  let projectFilesPanel: ProjectFilesPanel | null = null;
   const activeToolWidgets = new Map<string, ToolExecutionWidget>();
   let isDestroyed = false;
   let activeTurnController: AbortController | null = null;
+  let healthCheckSeq = 0;
 
   const stopActiveToolWidgets = () => {
     for (const widget of activeToolWidgets.values()) {
@@ -111,7 +115,9 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     widget.destroy();
     if (!isDestroyed) {
       mainArea.add(inputWrapper);
-      chatInput.focus();
+      if (!activeModal) {
+        focusChatInput();
+      }
     }
   };
 
@@ -123,11 +129,15 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     onDestroy: () => {
       isDestroyed = true;
       activeTurnController?.abort();
+      renderer.keyInput.off("keypress", handleGlobalKeypress);
+      closeModal(false);
       stopActiveToolWidgets();
       clearActiveQuestion();
       clearLoading();
       planPanel?.destroy();
       planPanel = null;
+      projectFilesPanel?.destroy();
+      projectFilesPanel = null;
       agent.close("tui-exit");
     },
   });
@@ -161,66 +171,23 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     gap: 1,
   });
 
-  // Top Header: Logo + Session Info + Project Directory
-  const header = new BoxRenderable(renderer, {
-    id: "header",
-    width: "100%",
-    height: 6,
-    flexDirection: "column",
-    justifyContent: "space-between",
-    paddingLeft: 2,
-    paddingRight: 2,
-    border: true,
-    borderStyle: "rounded",
-    borderColor: theme.border,
-    backgroundColor: theme.surface,
+  // Top Header: Logo + Tagline + Clickable Menu Hint + Session Info + Project Dir
+  const header = new GafferHeader(renderer, {
+    sessionId,
+    modelLabel: formatModelLabel(activeService),
+    projectDir,
+    onMenuSelect: (action) => {
+      openModal(action);
+    },
   });
 
-  const headerTopRow = new BoxRenderable(renderer, {
-    id: "header-top-row",
-    width: "100%",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  });
-
-  const logoBlock = new BoxRenderable(renderer, {
-    id: "logo-block",
-    flexDirection: "column",
-  });
-  logoBlock.add(
-    new TextRenderable(renderer, {
-      id: "logo-title",
-      content: t`${bold(fg(theme.accent)("◆ TALICE GAFFER"))} ${dim("v0.1")}`,
-    }),
-  );
-  logoBlock.add(
-    new TextRenderable(renderer, {
-      id: "logo-subtitle",
-      content: t`${fg(theme.textMuted)("Autonomous Media Generation Harness")}`,
-    }),
-  );
-
-  const sessionInfoText = new TextRenderable(renderer, {
-    id: "session-info",
-    textAlign: "right",
-    content: t`${fg(theme.warning)("● CONNECTING")}  ${bold(fg(theme.text)(sessionId))}\n${fg(theme.textMuted)(modelLabel)}`,
-  });
-
-  const setStatus = (label: string, color: string, subtitle = modelLabel) => {
-    sessionInfoText.content = t`${fg(color)(`● ${label}`)}  ${bold(fg(theme.text)(sessionId))}\n${fg(theme.textMuted)(subtitle)}`;
+  const setStatus = (
+    label: string,
+    color: string,
+    subtitle = formatModelLabel(activeService),
+  ) => {
+    header.setStatus(label, color, subtitle);
   };
-
-  const projectDirText = new TextRenderable(renderer, {
-    id: "project-dir",
-    content: t`${bold(fg(theme.accentSecondary)("Project:"))} ${fg(theme.textMuted)(projectDir)}`,
-    wrapMode: "char",
-  });
-
-  headerTopRow.add(logoBlock);
-  headerTopRow.add(sessionInfoText);
-  header.add(headerTopRow);
-  header.add(projectDirText);
 
   // Middle Workspace: Chat / Generation Feed
   const feedBox = new ScrollBoxRenderable(renderer, {
@@ -257,11 +224,11 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       role === "user"
         ? t`${bold(fg(theme.accentSecondary)(labelOverride ?? "You"))}`
         : role === "assistant"
-          ? t`${bold(fg(theme.accent)(labelOverride ?? `Gaffer (${defaultService.model})`))}`
+          ? t`${bold(fg(theme.accent)(labelOverride ?? `Gaffer (${activeService.model})`))}`
           : role === "tool"
             ? t`${bold(fg(theme.warning)(labelOverride ?? "Tool"))}`
             : role === "error"
-              ? t`${bold(fg("#f7768e")(labelOverride ?? "Error"))}`
+              ? t`${bold(fg(theme.error)(labelOverride ?? "Error"))}`
               : t`${bold(fg(theme.textMuted)(labelOverride ?? "System"))}`;
 
     msgBox.add(new TextRenderable(renderer, { content: label }));
@@ -281,7 +248,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   const showLoading = (message = "Thinking") => {
     clearLoading();
     activeLoading = new LoadingMessage(renderer, {
-      label: `Gaffer (${defaultService.model})`,
+      label: `Gaffer (${activeService.model})`,
       message,
     });
     feedBox.add(activeLoading.element);
@@ -297,7 +264,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     });
     msgBox.add(
       new TextRenderable(renderer, {
-        content: t`${bold(fg(theme.accent)(`Gaffer (${defaultService.model})`))}`,
+        content: t`${bold(fg(theme.accent)(`Gaffer (${activeService.model})`))}`,
       }),
     );
     const bodyText = new TextRenderable(renderer, {
@@ -363,6 +330,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       }
       case "tool:end": {
         void planPanel?.refresh();
+        void projectFilesPanel?.refresh();
         if (event.result.name === "ask_question" && event.result.ok) {
           break;
         }
@@ -385,7 +353,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         stopActiveToolWidgets();
         activeStreamText = null;
         appendMessage("error", `[${event.stage}] ${event.reason}`, "Guardrail");
-        setStatus("BLOCKED", "#f7768e");
+        setStatus("BLOCKED", theme.error);
         break;
       case "context:compacted":
         clearLoading();
@@ -405,6 +373,8 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         clearLoading();
         stopActiveToolWidgets();
         activeStreamText = null;
+        void planPanel?.refresh();
+        void projectFilesPanel?.refresh();
         setStatus("READY", theme.success);
         break;
       case "error":
@@ -412,7 +382,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         stopActiveToolWidgets();
         activeStreamText = null;
         appendMessage("error", event.error.message);
-        setStatus("ERROR", "#f7768e");
+        setStatus("ERROR", theme.error);
         break;
     }
   });
@@ -431,8 +401,13 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     backgroundColor: theme.surfaceElevated,
     title: " Prompt Input ",
     titleColor: theme.accent,
-    bottomTitle: " Alt/Ctrl+Enter: send · Ctrl+C: quit ",
+    bottomTitle: FOCUSED_INPUT_HINT,
     bottomTitleAlignment: "right",
+    onMouseDown: () => {
+      if (!activeModal) {
+        focusChatInput();
+      }
+    },
   });
 
   let isRunning = false;
@@ -489,6 +464,194 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
 
   inputWrapper.add(chatInput);
 
+  const focusChatInput = () => {
+    if (isDestroyed || chatInput.isDestroyed) return;
+    chatInput.focus();
+    inputWrapper.borderColor = theme.borderFocused;
+    inputWrapper.bottomTitle = FOCUSED_INPUT_HINT;
+  };
+
+  const blurChatInput = () => {
+    if (isDestroyed || chatInput.isDestroyed) return;
+    chatInput.blur();
+    inputWrapper.borderColor = theme.border;
+    inputWrapper.bottomTitle = BLURRED_INPUT_HINT;
+  };
+
+  const runModelHealthCheck = (
+    service: ManagedModelService,
+    options?: { isStartup?: boolean },
+  ) => {
+    const seq = ++healthCheckSeq;
+    setStatus("CONNECTING", theme.warning, formatModelLabel(service));
+
+    modelSelectionService.manager
+      .checkHealth(service.id)
+      .then((health) => {
+        if (isDestroyed || seq !== healthCheckSeq) return;
+        if (health.ok) {
+          setStatus("READY", theme.success, formatModelLabel(service));
+          const configHint =
+            options?.isStartup &&
+            (configInit.createdDir || configInit.createdConfig)
+              ? `\nInitialized default config: ${configInit.configPath}`
+              : "";
+          const logHint =
+            options?.isStartup && agent.logger
+              ? `\nSession log (written on exit): ${agent.logger.filePath}`
+              : "";
+          appendMessage(
+            "system",
+            options?.isStartup
+              ? `Connected to ${service.provider.name} (${health.latencyMs}ms). Describe a video to start.${configHint}${logHint}`
+              : `Switched harness model to ${service.provider.name} (${health.latencyMs}ms).`,
+          );
+        } else {
+          setStatus("OFFLINE", theme.error, formatModelLabel(service));
+          appendMessage(
+            "error",
+            health.detail ?? `Unable to reach ${service.provider.name}`,
+            "Model Service",
+          );
+        }
+      })
+      .catch((err) => {
+        if (isDestroyed || seq !== healthCheckSeq) return;
+        setStatus("OFFLINE", theme.error, formatModelLabel(service));
+        appendMessage(
+          "error",
+          err instanceof Error ? err.message : String(err),
+          "Model Service",
+        );
+      });
+  };
+
+  function closeModal(restoreFocus = true): void {
+    if (!activeModal) return;
+    const modal = activeModal;
+    activeModal = null;
+    activeModalKind = null;
+    header.setActiveMenu(null);
+    if (!isDestroyed && !renderer.root.isDestroyed) {
+      renderer.root.remove(modal.element);
+    }
+    modal.destroy();
+    if (restoreFocus && !isDestroyed) {
+      if (activeQuestion) {
+        activeQuestion.focus();
+      } else {
+        focusChatInput();
+      }
+    }
+  }
+
+  function openModal(kind: HeaderMenuAction): void {
+    if (isDestroyed) return;
+    if (activeModalKind === kind) {
+      return;
+    }
+    closeModal(false);
+    blurChatInput();
+
+    let modal: ActiveModalController;
+    if (kind === "model") {
+      modal = new ModelConfigModal(renderer, {
+        service: modelSelectionService,
+        onClose: () => closeModal(true),
+        onHarnessModelChanged: (service) => {
+          activeService = service;
+          agent.setProvider(service.provider);
+          header.setModelLabel(formatModelLabel(service));
+          runModelHealthCheck(service, { isStartup: false });
+        },
+      });
+    } else if (kind === "about") {
+      modal = new AboutModal(renderer, {
+        projectDir,
+        modelState: modelSelectionService.getState(),
+        onClose: () => closeModal(true),
+      });
+    } else {
+      modal = new HelpModal(renderer, {
+        onClose: () => closeModal(true),
+      });
+    }
+
+    activeModal = modal;
+    activeModalKind = kind;
+    header.setActiveMenu(kind);
+    renderer.root.add(modal.element);
+    modal.focus();
+  }
+
+  function handleGlobalKeypress(key: KeyEvent): void {
+    if (isDestroyed) return;
+
+    if (activeModal) {
+      activeModal.handleKey(key);
+      return;
+    }
+
+    if (activeQuestion) {
+      return;
+    }
+
+    // Alt/Option + m / a / h opens modals even while typing in Prompt Input
+    if ((key.meta || key.option) && !key.ctrl) {
+      const lower = key.name.toLowerCase();
+      if (lower === "m") {
+        key.preventDefault();
+        openModal("model");
+        return;
+      }
+      if (lower === "a") {
+        key.preventDefault();
+        openModal("about");
+        return;
+      }
+      if (lower === "h") {
+        key.preventDefault();
+        openModal("help");
+        return;
+      }
+    }
+
+    if (chatInput.focused) {
+      if (key.name === "escape") {
+        key.preventDefault();
+        blurChatInput();
+      }
+      return;
+    }
+
+    // Menu / navigation mode (prompt input is blurred)
+    if (!key.ctrl && !key.meta) {
+      const lower = key.name.toLowerCase();
+      if (lower === "m") {
+        key.preventDefault();
+        openModal("model");
+        return;
+      }
+      if (lower === "a") {
+        key.preventDefault();
+        openModal("about");
+        return;
+      }
+      if (lower === "h") {
+        key.preventDefault();
+        openModal("help");
+        return;
+      }
+      if (lower === "i" || key.name === "return" || key.name === "kpenter") {
+        key.preventDefault();
+        focusChatInput();
+        return;
+      }
+    }
+  }
+
+  renderer.keyInput.on("keypress", handleGlobalKeypress);
+
   agent.setAskQuestionHandler(async (request, signal) => {
     if (isDestroyed) {
       return {
@@ -507,7 +670,9 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     activeQuestion = widget;
     mainArea.remove(inputWrapper);
     mainArea.add(widget.element);
-    widget.focus();
+    if (!activeModal) {
+      widget.focus();
+    }
 
     let resolvedAnswer: Awaited<typeof widget.promise> | null = null;
     try {
@@ -527,12 +692,12 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     }
   });
 
-  mainArea.add(header);
+  mainArea.add(header.element);
   mainArea.add(feedBox);
   mainArea.add(inputWrapper);
 
   // =========================================================================
-  // SIDEBAR (40% width)
+  // SIDEBAR (40% width): Plan (70% top) + Project Files (30% bottom)
   // =========================================================================
   const sidebar = new BoxRenderable(renderer, {
     id: "sidebar",
@@ -542,82 +707,23 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     gap: 1,
   });
 
-  // Sidebar Top: Session History
-  const historyBox = new ScrollBoxRenderable(renderer, {
-    id: "session-history",
-    width: "100%",
-    flexGrow: 1,
-    flexDirection: "column",
-    padding: 1,
-    gap: 1,
-    border: true,
-    borderStyle: "rounded",
-    borderColor: theme.border,
-    backgroundColor: theme.surface,
-    title: " Session History ",
-    titleColor: theme.accent,
-  });
+  // Sidebar Top (70%): Live PLAN.md viewer
+  planPanel = new PlanPanel(renderer, { projectDir, height: "70%" });
 
-  for (const session of sessions) {
-    const marker = session.active
-      ? fg(theme.success)("▸")
-      : fg(theme.textDim)("•");
-    const titleStyled = session.active
-      ? bold(fg(theme.text)(session.title))
-      : fg(theme.textMuted)(session.title);
+  // Sidebar Bottom (~30%): Live Project Files list
+  projectFilesPanel = new ProjectFilesPanel(renderer, { projectDir });
 
-    historyBox.add(
-      new TextRenderable(renderer, {
-        content: t`${marker} ${titleStyled}\n  ${dim(fg(theme.textDim)(`${session.id} · ${session.updatedAt}`))}`,
-        wrapMode: "word",
-      }),
-    );
-  }
-
-  // Sidebar Bottom: Live PLAN.md viewer
-  planPanel = new PlanPanel(renderer, { projectDir });
-
-  sidebar.add(historyBox);
   sidebar.add(planPanel.element);
+  sidebar.add(projectFilesPanel.element);
 
   // Mount layout and focus multi-line chat input
   root.add(mainArea);
   root.add(sidebar);
   renderer.root.add(root);
 
-  chatInput.focus();
+  focusChatInput();
   renderer.start();
 
-  // Run non-blocking health check on the default Ollama provider
-  modelManager
-    .checkHealth(defaultService.id)
-    .then((health) => {
-      if (isDestroyed) return;
-      if (health.ok) {
-        setStatus("READY", theme.success);
-        const logHint = agent.logger
-          ? `\nSession log (written on exit): ${agent.logger.filePath}`
-          : "";
-        appendMessage(
-          "system",
-          `Connected to ${defaultService.provider.name} (${health.latencyMs}ms). Describe a video to start.${logHint}`,
-        );
-      } else {
-        setStatus("OFFLINE", "#f7768e");
-        appendMessage(
-          "error",
-          health.detail ?? `Unable to reach ${defaultService.provider.name}`,
-          "Model Service",
-        );
-      }
-    })
-    .catch((err) => {
-      if (isDestroyed) return;
-      setStatus("OFFLINE", "#f7768e");
-      appendMessage(
-        "error",
-        err instanceof Error ? err.message : String(err),
-        "Model Service",
-      );
-    });
+  // Run non-blocking health check on the configured harness model provider
+  runModelHealthCheck(activeService, { isStartup: true });
 }

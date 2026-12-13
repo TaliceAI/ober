@@ -106,6 +106,7 @@ export async function readPlanFile(projectDir: string): Promise<string | null> {
 
 export interface PlanPanelOptions {
   projectDir: string;
+  height?: number | `${number}%` | "auto";
   pollIntervalMs?: number;
   debounceMs?: number;
 }
@@ -139,7 +140,10 @@ export class PlanPanel {
     this.element = new BoxRenderable(ctx, {
       id: "plan-panel",
       width: "100%",
-      flexGrow: 1,
+      ...(options.height !== undefined
+        ? { height: options.height, flexGrow: 0, flexShrink: 0 }
+        : { flexGrow: 1 }),
+      minHeight: 0,
       flexDirection: "column",
       border: true,
       borderStyle: "rounded",

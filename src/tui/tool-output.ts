@@ -70,6 +70,27 @@ export function formatToolCommandSummary(call: ToolCall): string {
     return `$ ffprobe ${shellQuote(call.args.path)}`;
   }
 
+  if (call.name === "get_configured_models") {
+    const category =
+      typeof call.args.category === "string" && call.args.category
+        ? ` (${call.args.category})`
+        : "";
+    return `Inspecting configured models${category}`;
+  }
+
+  if (call.name === "generate_media") {
+    const kind = typeof call.args.kind === "string" ? call.args.kind : "media";
+    const model =
+      typeof call.args.model === "string" && call.args.model
+        ? ` ${call.args.model}`
+        : "";
+    const out =
+      typeof call.args.outputPath === "string" && call.args.outputPath
+        ? ` -> ${call.args.outputPath}`
+        : "";
+    return `Generating [${kind}]${model}${out}`;
+  }
+
   const serialized = JSON.stringify(call.args);
   const preview =
     serialized.length > MAX_GENERIC_ARGS_CHARS

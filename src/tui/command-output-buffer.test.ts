@@ -105,5 +105,25 @@ describe("formatToolCommandSummary", () => {
         args: { path: "clips/intro 01.mp4" },
       }),
     ).toBe("$ ffprobe 'clips/intro 01.mp4'");
+
+    expect(
+      formatToolCommandSummary({
+        id: "4",
+        name: "get_configured_models",
+        args: { category: "video" },
+      }),
+    ).toBe("Inspecting configured models (video)");
+
+    expect(
+      formatToolCommandSummary({
+        id: "5",
+        name: "generate_media",
+        args: {
+          kind: "image",
+          model: "google/gemini-nano-banana-3",
+          outputPath: "assets/cat.png",
+        },
+      }),
+    ).toBe("Generating [image] google/gemini-nano-banana-3 -> assets/cat.png");
   });
 });

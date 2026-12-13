@@ -15,6 +15,7 @@ import {
 import { AgentLoop, createDefaultToolRegistry } from "../agent/index.ts";
 import { createDefaultModelManager } from "../models/index.ts";
 import { LoadingMessage } from "./loading.ts";
+import { PlanPanel } from "./plan-panel.ts";
 import {
   createQuestionWidget,
   type QuestionWidget,
@@ -28,23 +29,6 @@ interface SessionItem {
   updatedAt: string;
   active?: boolean;
 }
-
-interface PlanStep {
-  label: string;
-  stage: "pending" | "ready" | "draft";
-}
-
-const INITIAL_DRAFTS: string[] = [
-  "30s teaser with kinetic typography + ambient score",
-  "Voiceover pass: warm documentary narrator (en-US)",
-];
-
-const INITIAL_PLAN: PlanStep[] = [
-  { label: "1. Generate script & shot list (Text)", stage: "ready" },
-  { label: "2. Synthesize narration & SFX (Audio)", stage: "pending" },
-  { label: "3. Render scenes & motion graphics (Video)", stage: "pending" },
-  { label: "4. Composite timeline & export MP4", stage: "pending" },
-];
 
 export interface StartTuiOptions {
   projectDir?: string;
@@ -95,6 +79,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   let activeLoading: LoadingMessage | null = null;
   let activeStreamText: TextRenderable | null = null;
   let activeQuestion: QuestionWidget | null = null;
+  let planPanel: PlanPanel | null = null;
   const activeToolWidgets = new Map<string, ToolExecutionWidget>();
   let isDestroyed = false;
   let activeTurnController: AbortController | null = null;
@@ -141,6 +126,8 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       stopActiveToolWidgets();
       clearActiveQuestion();
       clearLoading();
+      planPanel?.destroy();
+      planPanel = null;
       agent.close("tui-exit");
     },
   });
@@ -375,6 +362,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         break;
       }
       case "tool:end": {
+        void planPanel?.refresh();
         if (event.result.name === "ask_question" && event.result.ok) {
           break;
         }
@@ -398,6 +386,20 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         activeStreamText = null;
         appendMessage("error", `[${event.stage}] ${event.reason}`, "Guardrail");
         setStatus("BLOCKED", "#f7768e");
+        break;
+      case "context:compacted":
+        clearLoading();
+        activeStreamText = null;
+        appendMessage(
+          "system",
+          `Compacted context (~${event.beforeTokens} -> ~${event.afterTokens} tokens / ${event.contextWindow} window, ${event.messagesBefore} -> ${event.messagesAfter} msgs).`,
+          "Context",
+        );
+        showLoading(
+          event.reason === "overflow_retry"
+            ? "Retrying with compacted context"
+            : "Thinking",
+        );
         break;
       case "turn:complete":
         clearLoading();
@@ -572,60 +574,11 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     );
   }
 
-  // Sidebar Bottom: Drafts & Plan to Execute
-  const planBox = new ScrollBoxRenderable(renderer, {
-    id: "drafts-and-plan",
-    width: "100%",
-    flexGrow: 1,
-    flexDirection: "column",
-    padding: 1,
-    gap: 1,
-    border: true,
-    borderStyle: "rounded",
-    borderColor: theme.border,
-    backgroundColor: theme.surface,
-    title: " Drafts & Plan to Execute ",
-    titleColor: theme.accentSecondary,
-  });
-
-  planBox.add(
-    new TextRenderable(renderer, {
-      content: t`${bold(fg(theme.warning)("DRAFTS"))}`,
-    }),
-  );
-
-  for (const draft of INITIAL_DRAFTS) {
-    planBox.add(
-      new TextRenderable(renderer, {
-        content: t`${fg(theme.textDim)("◦")} ${fg(theme.textMuted)(draft)}`,
-        wrapMode: "word",
-      }),
-    );
-  }
-
-  planBox.add(
-    new TextRenderable(renderer, {
-      marginTop: 1,
-      content: t`${bold(fg(theme.accent)("PLAN TO EXECUTE"))}`,
-    }),
-  );
-
-  for (const step of INITIAL_PLAN) {
-    const badge =
-      step.stage === "ready"
-        ? fg(theme.success)("[ready]")
-        : fg(theme.textDim)(`[${step.stage}]`);
-
-    planBox.add(
-      new TextRenderable(renderer, {
-        content: t`${badge} ${fg(theme.text)(step.label)}`,
-        wrapMode: "word",
-      }),
-    );
-  }
+  // Sidebar Bottom: Live PLAN.md viewer
+  planPanel = new PlanPanel(renderer, { projectDir });
 
   sidebar.add(historyBox);
-  sidebar.add(planBox);
+  sidebar.add(planPanel.element);
 
   // Mount layout and focus multi-line chat input
   root.add(mainArea);

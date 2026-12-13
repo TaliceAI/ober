@@ -21,7 +21,7 @@ TBD...
 ## GIT
 
 - Don't auto commit changes
-- When instruted, use conventional commits
+- When instruted, use conventional commits: scope(domain): {msg}
 
 ## Development projects
 

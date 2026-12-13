@@ -1,0 +1,367 @@
+import {
+  BoxRenderable,
+  ScrollBoxRenderable,
+  TextRenderable,
+  bold,
+  dim,
+  fg,
+  t,
+  type KeyEvent,
+  type RenderContext,
+} from "@opentui/core";
+import type { ModelSelectionState } from "../models/selection-service.ts";
+import { ModalDialog } from "./modal.ts";
+import { theme } from "./theme.ts";
+
+export interface ActiveModalController {
+  readonly element: BoxRenderable;
+  handleKey(key: KeyEvent): boolean;
+  focus(): void;
+  destroy(): void;
+}
+
+export interface AboutModalOptions {
+  version?: string;
+  projectDir: string;
+  modelState: ModelSelectionState;
+  onClose: () => void;
+}
+
+export class AboutModal implements ActiveModalController {
+  readonly element: BoxRenderable;
+  private readonly modal: ModalDialog;
+  private readonly scrollBox: ScrollBoxRenderable;
+  private readonly onClose: () => void;
+
+  constructor(ctx: RenderContext, options: AboutModalOptions) {
+    this.onClose = options.onClose;
+    const version = options.version ?? "v0.1";
+    const { modelState } = options;
+
+    this.modal = new ModalDialog(ctx, {
+      id: "about-modal",
+      title: "About Talice Gaffer",
+      subtitle: version,
+      width: "66%",
+      height: "74%",
+      minWidth: 56,
+      minHeight: 18,
+      bottomHint: "↑/↓: scroll · Esc / q: close",
+      onClose: options.onClose,
+    });
+    this.element = this.modal.backdrop;
+
+    this.scrollBox = new ScrollBoxRenderable(ctx, {
+      id: "about-modal-scroll",
+      width: "100%",
+      flexGrow: 1,
+      minHeight: 0,
+      flexDirection: "column",
+      paddingLeft: 1,
+      paddingRight: 1,
+      paddingTop: 0,
+      paddingBottom: 1,
+      gap: 1,
+      border: false,
+      backgroundColor: theme.surfaceElevated,
+    });
+
+    const addSection = (heading: string, lines: string[]) => {
+      const section = new BoxRenderable(ctx, {
+        width: "100%",
+        flexDirection: "column",
+        marginBottom: 1,
+      });
+      section.add(
+        new TextRenderable(ctx, {
+          content: t`${bold(fg(theme.accentSecondary)(heading))}`,
+          wrapMode: "word",
+        }),
+      );
+      for (const line of lines) {
+        section.add(
+          new TextRenderable(ctx, {
+            content: line,
+            fg: theme.text,
+            wrapMode: "word",
+          }),
+        );
+      }
+      this.scrollBox.add(section);
+    };
+
+    this.scrollBox.add(
+      new TextRenderable(ctx, {
+        content: t`${bold(fg(theme.accent)("◆ TALICE GAFFER"))} ${dim(version)} — ${fg(theme.text)("Autonomous Media Generation Harness")}`,
+        wrapMode: "word",
+      }),
+    );
+
+    addSection("Overview", [
+      "Talice Gaffer is a CLI-first AI agent harness built for Talice AI to autonomously plan, produce, and assemble media projects end to end.",
+      "Its primary focus is video production, combining programmatic rendering (FFmpeg, scripting, compositing) with local and cloud generative AI models across video, image, audio, and text.",
+    ]);
+
+    const mediaSummary =
+      modelState.groupedMediaModels.length > 0
+        ? modelState.groupedMediaModels
+            .map((group) => `${group.label}: ${group.models.length}`)
+            .join(" · ")
+        : "None configured yet (open Model (m) to add)";
+
+    const vercelStatus = modelState.vercelConfigured
+      ? `Configured (${modelState.vercelKeyMasked}${modelState.vercelKeySource === "env" ? " via env" : " in auth.json"})`
+      : "Not configured";
+
+    addSection("Current Environment", [
+      `• Harness LLM:     ${modelState.config.harnessModel.provider} · ${modelState.config.harnessModel.model}`,
+      `• Vercel Gateway:  ${vercelStatus}`,
+      `• Media Models:    ${mediaSummary}`,
+      `• Config File:     ${modelState.configPath}`,
+      `• Auth File:       ${modelState.authPath}`,
+      `• Project Folder:  ${options.projectDir}`,
+    ]);
+
+    addSection("Architecture & Guardrails", [
+      "• Project Sandbox: File writes and destructive rm commands are strictly confined inside the active project directory.",
+      "• Multi-Step Agent Loop: Supports tool calling, live PLAN.md progress tracking, interactive user questions, and automatic context compaction.",
+      "• Hybrid Inference: Run locally via Ollama or route across frontier cloud models via Vercel AI Gateway.",
+      "• Stack: Bun · TypeScript · OpenTUI",
+    ]);
+
+    this.modal.body.add(this.scrollBox);
+  }
+
+  focus(): void {
+    if (!this.scrollBox.isDestroyed) {
+      this.scrollBox.focus();
+    }
+  }
+
+  handleKey(key: KeyEvent): boolean {
+    if (key.name === "escape" || (key.name === "q" && !key.ctrl && !key.meta)) {
+      key.preventDefault();
+      this.onClose();
+      return true;
+    }
+    if (key.name === "up") {
+      this.scrollBox.scrollBy(-1);
+      key.preventDefault();
+      return true;
+    }
+    if (key.name === "down") {
+      this.scrollBox.scrollBy(1);
+      key.preventDefault();
+      return true;
+    }
+    if (key.name === "pageup") {
+      this.scrollBox.scrollBy(-8);
+      key.preventDefault();
+      return true;
+    }
+    if (key.name === "pagedown") {
+      this.scrollBox.scrollBy(8);
+      key.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  destroy(): void {
+    this.modal.destroy();
+  }
+}
+
+export interface HelpModalOptions {
+  onClose: () => void;
+}
+
+export class HelpModal implements ActiveModalController {
+  readonly element: BoxRenderable;
+  private readonly modal: ModalDialog;
+  private readonly scrollBox: ScrollBoxRenderable;
+  private readonly onClose: () => void;
+
+  constructor(ctx: RenderContext, options: HelpModalOptions) {
+    this.onClose = options.onClose;
+
+    this.modal = new ModalDialog(ctx, {
+      id: "help-modal",
+      title: "Help & Shortcuts",
+      subtitle: "Workflow, Controls & Tools",
+      width: "70%",
+      height: "78%",
+      minWidth: 60,
+      minHeight: 18,
+      bottomHint: "↑/↓: scroll · Esc / q: close",
+      onClose: options.onClose,
+    });
+    this.element = this.modal.backdrop;
+
+    this.scrollBox = new ScrollBoxRenderable(ctx, {
+      id: "help-modal-scroll",
+      width: "100%",
+      flexGrow: 1,
+      minHeight: 0,
+      flexDirection: "column",
+      paddingLeft: 1,
+      paddingRight: 1,
+      paddingTop: 0,
+      paddingBottom: 1,
+      gap: 1,
+      border: false,
+      backgroundColor: theme.surfaceElevated,
+    });
+
+    const addSection = (heading: string, rows: Array<[string, string]>) => {
+      const section = new BoxRenderable(ctx, {
+        width: "100%",
+        flexDirection: "column",
+        marginBottom: 1,
+      });
+      section.add(
+        new TextRenderable(ctx, {
+          content: t`${bold(fg(theme.accentSecondary)(heading))}`,
+          wrapMode: "word",
+        }),
+      );
+      for (const [label, desc] of rows) {
+        section.add(
+          new TextRenderable(ctx, {
+            content: t`  ${bold(fg(theme.accent)(label.padEnd(20)))} ${fg(theme.text)(desc)}`,
+            wrapMode: "word",
+          }),
+        );
+      }
+      this.scrollBox.add(section);
+    };
+
+    addSection("Header & Global Shortcuts", [
+      ["Click header menu", "Open Model (m), About (a), or Help (h) anytime"],
+      [
+        "Alt+m / Alt+a / Alt+h",
+        "Open Model, About, or Help directly while typing",
+      ],
+      ["Esc (in prompt)", "Leave prompt focus so single keys m / a / h work"],
+      ["i / Enter (blurred)", "Return focus to the Prompt Input box"],
+      ["Alt/Ctrl+Enter, Ctrl+S", "Submit your prompt to Talice Gaffer"],
+      ["Ctrl+C", "Quit Gaffer and flush the session log"],
+    ]);
+
+    addSection("Model Configuration Modal", [
+      [
+        "Tab / Shift+Tab",
+        "Switch between Harness Model (left) and Media Models (right)",
+      ],
+      ["↑ / ↓", "Navigate tree items, live search results, or selected models"],
+      [
+        "← / → / Enter",
+        "Expand/collapse tree groups or activate a harness model",
+      ],
+      ["k (left panel)", "Open or edit the Vercel AI Gateway API key input"],
+      [
+        "r (left panel)",
+        "Refresh local Ollama detection and Vercel model catalog",
+      ],
+      [
+        "Type in Search",
+        "Live-filter media generation model IDs on the right panel",
+      ],
+      ["Enter / Click", "Add a media generation model to the grouped list"],
+      [
+        "Del / Backspace / [×]",
+        "Remove a model from your selected media models list",
+      ],
+      ["Esc", "Cancel active key edit or close the modal dialog"],
+    ]);
+
+    addSection("Working With Gaffer", [
+      [
+        "1. Configure Models",
+        "Pick your main LLM (Local Ollama or Vercel AI Gateway) and add media models for video, image, or audio.",
+      ],
+      [
+        "2. Describe Project",
+        "Enter your video idea in Prompt Input; Gaffer creates PLAN.md and tracks tasks live in the Plan sidebar.",
+      ],
+      [
+        "3. Answer Prompts",
+        "When requirements are ambiguous, Gaffer uses ask_question to clarify choices before rendering.",
+      ],
+      [
+        "4. Project Isolation",
+        "All generated assets, scripts, and renders stay strictly inside the active project directory.",
+      ],
+    ]);
+
+    addSection("Built-in Agent Tools", [
+      [
+        "list_files / read_file",
+        "Inspect files and folders inside the project workspace",
+      ],
+      ["write_file", "Create or update scripts, storyboards, and PLAN.md"],
+      [
+        "run_command",
+        "Run project commands safely within workspace guardrails",
+      ],
+      ["probe_media", "Inspect media streams, resolution, fps, and durations"],
+      [
+        "get_configured_models",
+        "Inspect configured LLM, gateway status, and media models",
+      ],
+      [
+        "generate_media",
+        "Generate images, videos, speech audio, or transcriptions via gateway",
+      ],
+      [
+        "ffmpeg_render",
+        "Execute programmatic FFmpeg video/audio rendering pipelines",
+      ],
+      [
+        "ask_question",
+        "Prompt you for structured choices or open text answers",
+      ],
+    ]);
+
+    this.modal.body.add(this.scrollBox);
+  }
+
+  focus(): void {
+    if (!this.scrollBox.isDestroyed) {
+      this.scrollBox.focus();
+    }
+  }
+
+  handleKey(key: KeyEvent): boolean {
+    if (key.name === "escape" || (key.name === "q" && !key.ctrl && !key.meta)) {
+      key.preventDefault();
+      this.onClose();
+      return true;
+    }
+    if (key.name === "up") {
+      this.scrollBox.scrollBy(-1);
+      key.preventDefault();
+      return true;
+    }
+    if (key.name === "down") {
+      this.scrollBox.scrollBy(1);
+      key.preventDefault();
+      return true;
+    }
+    if (key.name === "pageup") {
+      this.scrollBox.scrollBy(-8);
+      key.preventDefault();
+      return true;
+    }
+    if (key.name === "pagedown") {
+      this.scrollBox.scrollBy(8);
+      key.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  destroy(): void {
+    this.modal.destroy();
+  }
+}

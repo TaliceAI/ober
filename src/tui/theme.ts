@@ -8,6 +8,7 @@ export const theme = {
   accentSecondary: "#bb9af7",
   success: "#9ece6a",
   warning: "#e0af68",
+  error: "#f7768e",
   text: "#d5dcf0",
   textMuted: "#737d99",
   textDim: "#525b75",

@@ -1,0 +1,421 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createTestRenderer } from "@opentui/core/testing";
+import { ModelSelectionService } from "../models/selection-service.ts";
+import { FALLBACK_VERCEL_MODELS } from "../models/vercel.ts";
+import { GafferHeader, type HeaderMenuAction } from "./header.ts";
+import { AboutModal, HelpModal } from "./info-modals.ts";
+import { ModelConfigModal } from "./model-modal.ts";
+
+const tempDirs: string[] = [];
+
+async function createTempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "talice-gaffer-tui-test-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function findCoords(
+  frame: string,
+  needle: string,
+): { x: number; y: number } | null {
+  const lines = frame.split("\n");
+  for (let y = 0; y < lines.length; y += 1) {
+    const x = lines[y]!.indexOf(needle);
+    if (x !== -1) {
+      return { x: x + Math.floor(needle.length / 2), y };
+    }
+  }
+  return null;
+}
+
+async function waitUntil(
+  predicate: () => boolean | Promise<boolean>,
+  renderOnce?: () => Promise<void>,
+  timeoutMs = 2000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (renderOnce) {
+      await renderOnce();
+    }
+    if (await predicate()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  if (renderOnce) {
+    await renderOnce();
+  }
+  expect(await predicate()).toBe(true);
+}
+
+describe("GafferHeader menu and layout", () => {
+  it("moves tagline after Gaffer title and makes Model (m), About (a), Help (h) clickable", async () => {
+    const setup = await createTestRenderer({ width: 120, height: 12 });
+    const clicked: HeaderMenuAction[] = [];
+    const header = new GafferHeader(setup.renderer, {
+      sessionId: "ses_12345678",
+      modelLabel: "ollama:ornith-1.5:9b",
+      projectDir: "/tmp/demo-video",
+      onMenuSelect: (action) => clicked.push(action),
+    });
+
+    try {
+      setup.renderer.root.add(header.element);
+      await setup.renderOnce();
+
+      const frame = setup.captureCharFrame();
+      const lines = frame.split("\n");
+
+      const titleRow = lines.findIndex((line) =>
+        line.includes("TALICE GAFFER"),
+      );
+      expect(titleRow).toBeGreaterThanOrEqual(0);
+      expect(lines[titleRow]!).toContain("Autonomous Media Generation Harness");
+
+      const menuRow = lines.findIndex((line) => line.includes("Model (m)"));
+      expect(menuRow).toBe(titleRow + 1);
+      expect(lines[menuRow]!).toContain("About (a)");
+      expect(lines[menuRow]!).toContain("Help (h)");
+
+      const modelCoords = findCoords(frame, "Model (m)");
+      const aboutCoords = findCoords(frame, "About (a)");
+      const helpCoords = findCoords(frame, "Help (h)");
+      expect(modelCoords).not.toBeNull();
+      expect(aboutCoords).not.toBeNull();
+      expect(helpCoords).not.toBeNull();
+
+      await setup.mockMouse.click(modelCoords!.x, modelCoords!.y);
+      await setup.mockMouse.click(aboutCoords!.x, aboutCoords!.y);
+      await setup.mockMouse.click(helpCoords!.x, helpCoords!.y);
+
+      expect(clicked).toEqual(["model", "about", "help"]);
+    } finally {
+      await setup.dispose();
+    }
+  });
+});
+
+describe("AboutModal and HelpModal", () => {
+  it("renders About and Help modal dialogs with descriptive content and closes on Esc", async () => {
+    const configDir = await createTempDir();
+    const service = new ModelSelectionService({ configDir, env: {} });
+    await service.initialize();
+
+    const setup = await createTestRenderer({ width: 120, height: 34 });
+    let closedCount = 0;
+
+    const about = new AboutModal(setup.renderer, {
+      projectDir: "/tmp/video-project",
+      modelState: service.getState(),
+      onClose: () => {
+        closedCount += 1;
+      },
+    });
+
+    const aboutListener = (key: Parameters<typeof about.handleKey>[0]) => {
+      about.handleKey(key);
+    };
+
+    try {
+      setup.renderer.root.add(about.element);
+      setup.renderer.keyInput.on("keypress", aboutListener);
+      about.focus();
+      await setup.renderOnce();
+
+      const aboutFrame = setup.captureCharFrame();
+      expect(aboutFrame).toContain("About Talice Gaffer");
+      expect(aboutFrame).toContain("Autonomous Media Generation Harness");
+      expect(aboutFrame).toContain("Current Environment");
+      expect(aboutFrame).toContain("config.json");
+      expect(aboutFrame).toContain("auth.json");
+
+      setup.mockInput.pressEscape();
+      await waitUntil(() => closedCount === 1);
+      expect(closedCount).toBe(1);
+
+      setup.renderer.keyInput.off("keypress", aboutListener);
+      setup.renderer.root.remove(about.element);
+      about.destroy();
+
+      const help = new HelpModal(setup.renderer, {
+        onClose: () => {
+          closedCount += 1;
+        },
+      });
+      setup.renderer.root.add(help.element);
+      const helpListener = (key: Parameters<typeof help.handleKey>[0]) => {
+        help.handleKey(key);
+      };
+      setup.renderer.keyInput.on("keypress", helpListener);
+      help.focus();
+      await setup.renderOnce();
+
+      const helpFrame = setup.captureCharFrame();
+      expect(helpFrame).toContain("Help & Shortcuts");
+      expect(helpFrame).toContain("Header & Global Shortcuts");
+      expect(helpFrame).toContain("Model Configuration Modal");
+
+      // Scroll down to verify lower sections (Working With Gaffer & Built-in Agent Tools)
+      for (let i = 0; i < 30; i += 1) {
+        setup.mockInput.pressArrow("down");
+      }
+      await setup.renderOnce();
+      const scrolledHelpFrame = setup.captureCharFrame();
+      expect(scrolledHelpFrame).toContain("Built-in Agent Tools");
+      expect(scrolledHelpFrame).toContain("ffmpeg_render");
+
+      setup.mockInput.pressEscape();
+      await waitUntil(() => closedCount === 2);
+      expect(closedCount).toBe(2);
+
+      setup.renderer.keyInput.off("keypress", helpListener);
+      help.destroy();
+    } finally {
+      await setup.dispose();
+    }
+  });
+});
+
+describe("ModelConfigModal split-panel interactive flow", () => {
+  it("renders equal-width panels, shows Vercel API key input when unconfigured, configures Vercel, and live-searches/groups media models", async () => {
+    const configDir = await createTempDir();
+    const service = new ModelSelectionService({
+      configDir,
+      env: {},
+      discoverOllamaFn: async () => ({
+        installed: true,
+        running: true,
+        baseUrl: "http://127.0.0.1:11434",
+        models: [
+          {
+            name: "ornith-1.5:9b",
+            parameterSize: "9.0B",
+            capabilities: ["completion", "tools"],
+            isTextModel: true,
+          },
+          {
+            name: "qwen3:8b",
+            parameterSize: "8.0B",
+            capabilities: ["completion"],
+            isTextModel: true,
+          },
+          {
+            name: "embeddinggemma-2:latest",
+            capabilities: ["embedding"],
+            isTextModel: false,
+          },
+        ],
+        textModels: [
+          {
+            name: "ornith-1.5:9b",
+            parameterSize: "9.0B",
+            capabilities: ["completion", "tools"],
+            isTextModel: true,
+          },
+          {
+            name: "qwen3:8b",
+            parameterSize: "8.0B",
+            capabilities: ["completion"],
+            isTextModel: true,
+          },
+        ],
+      }),
+      fetchVercelModelsFn: async () => ({
+        models: FALLBACK_VERCEL_MODELS,
+        source: "live",
+      }),
+      verifyVercelApiKeyFn: async () => ({
+        ok: true,
+        latencyMs: 18,
+        detail: "ok",
+      }),
+    });
+    await service.initialize();
+
+    const setup = await createTestRenderer({ width: 132, height: 36 });
+    const harnessChanges: string[] = [];
+
+    const modal = new ModelConfigModal(setup.renderer, {
+      service,
+      onClose: () => {},
+      onHarnessModelChanged: (svc) => {
+        harnessChanges.push(svc.provider.name);
+      },
+    });
+
+    const keyListener = (key: Parameters<typeof modal.handleKey>[0]) => {
+      modal.handleKey(key);
+    };
+
+    try {
+      setup.renderer.root.add(modal.element);
+      setup.renderer.keyInput.on("keypress", keyListener);
+      modal.focus();
+
+      // Wait for async Ollama discovery + catalog load
+      await waitUntil(
+        () => setup.captureCharFrame().includes("qwen3:8b"),
+        setup.renderOnce,
+      );
+
+      const initialFrame = setup.captureCharFrame();
+      expect(initialFrame).toContain("Active: Local Ollama");
+      expect(initialFrame).toContain("ornith-1.5:9b");
+
+      // Verify equal-width two-panel split
+      const leftPanel = modal.element.findDescendantById("model-left-panel");
+      const rightPanel = modal.element.findDescendantById("model-right-panel");
+      expect(leftPanel).toBeDefined();
+      expect(rightPanel).toBeDefined();
+      expect(
+        Math.abs(leftPanel!.width - rightPanel!.width),
+      ).toBeLessThanOrEqual(1);
+
+      // Verify tree structure on left panel (only text models from Ollama)
+      expect(initialFrame).toContain("Local AI");
+      expect(initialFrame).toContain("Ollama (2 text models)");
+      expect(initialFrame).toContain("ornith-1.5:9b");
+      expect(initialFrame).toContain("qwen3:8b");
+      expect(initialFrame).not.toContain("embeddinggemma-2");
+      expect(initialFrame).toContain("AI Gateways");
+      expect(initialFrame).toContain("Vercel (harness main model)");
+      expect(initialFrame).toContain("DeepSeek");
+      expect(initialFrame).toContain("GPT 5.x");
+      expect(initialFrame).toContain("Gemini");
+
+      // Since Vercel is not configured, API key input field must be displayed
+      expect(initialFrame).toContain("Vercel AI Gateway API Key");
+      expect(initialFrame).toContain("~/.talice/auth.json");
+
+      // Tab into Vercel API key input, type key, press Enter
+      setup.mockInput.pressTab();
+      await setup.mockInput.typeText("vck_test_gateway_key_5678");
+      setup.mockInput.pressEnter();
+
+      await waitUntil(
+        () => setup.captureCharFrame().includes("[configured]"),
+        setup.renderOnce,
+      );
+      const configuredFrame = setup.captureCharFrame();
+      expect(configuredFrame).toContain("[configured]");
+      expect(configuredFrame).toContain("vck_••••5678");
+
+      // Verify key stored ONLY in auth.json, never in config.json
+      const authJson = JSON.parse(
+        await readFile(service.store.authPath, "utf8"),
+      );
+      expect(authJson.vercel.apiKey).toBe("vck_test_gateway_key_5678");
+      const configRaw = await readFile(service.store.configPath, "utf8");
+      expect(configRaw).not.toContain("vck_test_gateway_key_5678");
+
+      // Click GPT 5.x group to expand it, then click openai/gpt-5 to activate
+      const gpt5GroupCoords = findCoords(configuredFrame, "GPT 5.x");
+      expect(gpt5GroupCoords).not.toBeNull();
+      await setup.mockMouse.click(gpt5GroupCoords!.x, gpt5GroupCoords!.y);
+      await waitUntil(
+        () => setup.captureCharFrame().includes("openai/gpt-5"),
+        setup.renderOnce,
+      );
+
+      const expandedFrame = setup.captureCharFrame();
+      const gpt5ModelCoords = findCoords(expandedFrame, "openai/gpt-5 ");
+      expect(gpt5ModelCoords).not.toBeNull();
+      await setup.mockMouse.click(gpt5ModelCoords!.x, gpt5ModelCoords!.y);
+
+      await waitUntil(
+        () => harnessChanges.includes("vercel:openai/gpt-5"),
+        setup.renderOnce,
+      );
+      expect(setup.captureCharFrame()).toContain(
+        "Active: Vercel Gateway · openai/gpt-5",
+      );
+      expect(service.getState().config.harnessModel).toEqual({
+        provider: "vercel",
+        model: "openai/gpt-5",
+      });
+
+      // Tab to Right Panel live search input, search "seedance", press Enter to add
+      setup.mockInput.pressTab();
+      await setup.mockInput.typeText("seedance");
+      await waitUntil(
+        () => setup.captureCharFrame().includes("bytedance/seedance-2.0"),
+        setup.renderOnce,
+      );
+      setup.mockInput.pressEnter();
+
+      await waitUntil(
+        () => setup.captureCharFrame().includes("Selected Media Models (1)"),
+        setup.renderOnce,
+      );
+      const afterVideoFrame = setup.captureCharFrame();
+      expect(afterVideoFrame).toContain("Video (1)");
+      expect(afterVideoFrame).toContain("bytedance/seedance-2.0");
+
+      // Clear search, search "flux", add an Image model to verify dynamic grouping
+      for (let i = 0; i < 10; i += 1) {
+        setup.mockInput.pressBackspace();
+      }
+      await setup.mockInput.typeText("flux-2-pro");
+      await waitUntil(
+        () => setup.captureCharFrame().includes("bfl/flux-2-pro"),
+        setup.renderOnce,
+      );
+      setup.mockInput.pressEnter();
+
+      await waitUntil(
+        () => setup.captureCharFrame().includes("Selected Media Models (2)"),
+        setup.renderOnce,
+      );
+      const afterImageFrame = setup.captureCharFrame();
+      expect(afterImageFrame).toContain("Video (1)");
+      expect(afterImageFrame).toContain("Image (1)");
+      expect(afterImageFrame).toContain("bfl/flux-2-pro");
+
+      // Verify persistence in config.json
+      const savedConfig = JSON.parse(
+        await readFile(service.store.configPath, "utf8"),
+      );
+      expect(savedConfig.harnessModel).toEqual({
+        provider: "vercel",
+        model: "openai/gpt-5",
+      });
+      expect(savedConfig.mediaModels.map((m: { id: string }) => m.id)).toEqual([
+        "bytedance/seedance-2.0",
+        "bfl/flux-2-pro",
+      ]);
+
+      // Remove a media model via clicking [×] on the first added row
+      const lines = afterImageFrame.split("\n");
+      const addedLineIdx = lines.findIndex((line) =>
+        line.includes("• bytedance/seedance-2.0"),
+      );
+      expect(addedLineIdx).toBeGreaterThan(0);
+      const removeX = lines[addedLineIdx]!.lastIndexOf("[×]");
+      expect(removeX).toBeGreaterThan(0);
+      await setup.mockMouse.click(removeX + 1, addedLineIdx);
+
+      await waitUntil(
+        () => setup.captureCharFrame().includes("Selected Media Models (1)"),
+        setup.renderOnce,
+      );
+      expect(service.getState().config.mediaModels.map((m) => m.id)).toEqual([
+        "bfl/flux-2-pro",
+      ]);
+    } finally {
+      setup.renderer.keyInput.off("keypress", keyListener);
+      modal.destroy();
+      await setup.dispose();
+    }
+  });
+});

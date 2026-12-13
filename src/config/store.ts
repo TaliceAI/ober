@@ -1,0 +1,369 @@
+import {
+  access,
+  chmod,
+  mkdir,
+  readFile,
+  rename,
+  writeFile,
+} from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { DEFAULT_OLLAMA_HOST, DEFAULT_OLLAMA_MODEL } from "../models/ollama.ts";
+import type {
+  ConfiguredMediaModel,
+  GafferAuth,
+  GafferConfig,
+  HarnessModelConfig,
+  HarnessProviderType,
+  InitializeConfigResult,
+  MediaModelCategory,
+  MediaModelProvider,
+  ResolvedApiKey,
+} from "./types.ts";
+
+export const TALICE_DIR_NAME = ".talice";
+export const CONFIG_FILENAME = "config.json";
+export const AUTH_FILENAME = "auth.json";
+export const DEFAULT_VERCEL_GATEWAY_URL = "https://ai-gateway.vercel.sh/v1";
+
+const VALID_HARNESS_PROVIDERS = new Set<HarnessProviderType>([
+  "ollama",
+  "vercel",
+]);
+
+const VALID_MEDIA_CATEGORIES = new Set<MediaModelCategory>([
+  "video",
+  "image",
+  "audio",
+  "transcription",
+  "other",
+]);
+
+const VALID_MEDIA_PROVIDERS = new Set<MediaModelProvider>([
+  "vercel",
+  "ollama",
+  "custom",
+]);
+
+export function resolveTaliceConfigDir(options?: {
+  configDir?: string;
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
+}): string {
+  if (options?.configDir) {
+    return options.configDir;
+  }
+  const env = options?.env ?? process.env;
+  if (env.TALICE_CONFIG_DIR?.trim()) {
+    return env.TALICE_CONFIG_DIR.trim();
+  }
+  return join(options?.homeDir ?? homedir(), TALICE_DIR_NAME);
+}
+
+export function createDefaultConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): GafferConfig {
+  return {
+    version: 1,
+    harnessModel: {
+      provider: "ollama",
+      model: DEFAULT_OLLAMA_MODEL,
+    },
+    providers: {
+      ollama: {
+        baseUrl: (env.OLLAMA_HOST ?? DEFAULT_OLLAMA_HOST).replace(/\/+$/, ""),
+      },
+      vercel: {
+        baseUrl: (
+          env.AI_GATEWAY_BASE_URL ?? DEFAULT_VERCEL_GATEWAY_URL
+        ).replace(/\/+$/, ""),
+      },
+    },
+    mediaModels: [],
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function normalizeUrl(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  return raw.trim().replace(/\/+$/, "");
+}
+
+function normalizeMediaModels(raw: unknown): ConfiguredMediaModel[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const normalized: ConfiguredMediaModel[] = [];
+
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    if (!id) continue;
+    const key = id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const provider =
+      typeof item.provider === "string" &&
+      VALID_MEDIA_PROVIDERS.has(item.provider as MediaModelProvider)
+        ? (item.provider as MediaModelProvider)
+        : "vercel";
+
+    const category =
+      typeof item.category === "string" &&
+      VALID_MEDIA_CATEGORIES.has(item.category as MediaModelCategory)
+        ? (item.category as MediaModelCategory)
+        : "other";
+
+    const name =
+      typeof item.name === "string" && item.name.trim()
+        ? item.name.trim()
+        : undefined;
+
+    normalized.push({
+      id,
+      provider,
+      category,
+      ...(name ? { name } : {}),
+    });
+  }
+
+  return normalized;
+}
+
+export function normalizeConfig(
+  raw: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): GafferConfig {
+  const defaults = createDefaultConfig(env);
+  if (!isRecord(raw)) return defaults;
+
+  const rawHarness = isRecord(raw.harnessModel) ? raw.harnessModel : {};
+  const provider =
+    typeof rawHarness.provider === "string" &&
+    VALID_HARNESS_PROVIDERS.has(rawHarness.provider as HarnessProviderType)
+      ? (rawHarness.provider as HarnessProviderType)
+      : defaults.harnessModel.provider;
+
+  const model =
+    typeof rawHarness.model === "string" && rawHarness.model.trim()
+      ? rawHarness.model.trim()
+      : defaults.harnessModel.model;
+
+  const rawProviders = isRecord(raw.providers) ? raw.providers : {};
+  const rawOllama = isRecord(rawProviders.ollama) ? rawProviders.ollama : {};
+  const rawVercel = isRecord(rawProviders.vercel) ? rawProviders.vercel : {};
+
+  return {
+    version: 1,
+    harnessModel: { provider, model },
+    providers: {
+      ollama: {
+        baseUrl: normalizeUrl(
+          rawOllama.baseUrl,
+          defaults.providers.ollama.baseUrl,
+        ),
+      },
+      vercel: {
+        baseUrl: normalizeUrl(
+          rawVercel.baseUrl,
+          defaults.providers.vercel.baseUrl,
+        ),
+      },
+    },
+    mediaModels: normalizeMediaModels(raw.mediaModels),
+  };
+}
+
+export function normalizeAuth(raw: unknown): GafferAuth {
+  if (!isRecord(raw)) return {};
+  const auth: GafferAuth = {};
+  if (isRecord(raw.vercel)) {
+    const apiKey =
+      typeof raw.vercel.apiKey === "string" ? raw.vercel.apiKey.trim() : "";
+    if (apiKey) {
+      auth.vercel = { apiKey };
+    }
+  }
+  return auth;
+}
+
+export function maskApiKey(apiKey?: string): string {
+  if (!apiKey) return "";
+  const trimmed = apiKey.trim();
+  if (trimmed.length <= 8) {
+    return "••••••••";
+  }
+  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function atomicWriteJson(
+  filePath: string,
+  data: unknown,
+  options?: { mode?: number },
+): Promise<void> {
+  const payload = `${JSON.stringify(data, null, 2)}\n`;
+  const tempPath = `${filePath}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+  await writeFile(tempPath, payload, {
+    encoding: "utf8",
+    mode: options?.mode,
+  });
+  if (options?.mode !== undefined) {
+    await chmod(tempPath, options.mode).catch(() => {});
+  }
+  await rename(tempPath, filePath);
+  if (options?.mode !== undefined) {
+    await chmod(filePath, options.mode).catch(() => {});
+  }
+}
+
+export interface ConfigStoreOptions {
+  configDir?: string;
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export class ConfigStore {
+  readonly configDir: string;
+  readonly configPath: string;
+  readonly authPath: string;
+  private readonly env: NodeJS.ProcessEnv;
+
+  constructor(options?: ConfigStoreOptions) {
+    this.env = options?.env ?? process.env;
+    this.configDir = resolveTaliceConfigDir(options);
+    this.configPath = join(this.configDir, CONFIG_FILENAME);
+    this.authPath = join(this.configDir, AUTH_FILENAME);
+  }
+
+  async initialize(): Promise<InitializeConfigResult> {
+    const dirExisted = await pathExists(this.configDir);
+    if (!dirExisted) {
+      await mkdir(this.configDir, { recursive: true });
+    }
+
+    const configExisted = await pathExists(this.configPath);
+    let config: GafferConfig;
+    if (!configExisted) {
+      config = createDefaultConfig(this.env);
+      await atomicWriteJson(this.configPath, config);
+    } else {
+      config = await this.loadConfig();
+    }
+
+    const auth = await this.loadAuth();
+
+    return {
+      config,
+      auth,
+      configDir: this.configDir,
+      configPath: this.configPath,
+      authPath: this.authPath,
+      createdDir: !dirExisted,
+      createdConfig: !configExisted,
+    };
+  }
+
+  async loadConfig(): Promise<GafferConfig> {
+    try {
+      const content = await readFile(this.configPath, "utf8");
+      return normalizeConfig(JSON.parse(content), this.env);
+    } catch {
+      return createDefaultConfig(this.env);
+    }
+  }
+
+  async saveConfig(config: GafferConfig): Promise<GafferConfig> {
+    await mkdir(this.configDir, { recursive: true });
+    const sanitized = normalizeConfig(config, this.env);
+    await atomicWriteJson(this.configPath, sanitized);
+    return sanitized;
+  }
+
+  async loadAuth(): Promise<GafferAuth> {
+    try {
+      const content = await readFile(this.authPath, "utf8");
+      return normalizeAuth(JSON.parse(content));
+    } catch {
+      return {};
+    }
+  }
+
+  async saveAuth(auth: GafferAuth): Promise<GafferAuth> {
+    await mkdir(this.configDir, { recursive: true });
+    const sanitized = normalizeAuth(auth);
+    await atomicWriteJson(this.authPath, sanitized, { mode: 0o600 });
+    return sanitized;
+  }
+
+  resolveVercelApiKey(auth?: GafferAuth): ResolvedApiKey {
+    const fromAuth = auth?.vercel?.apiKey?.trim();
+    if (fromAuth) {
+      return { apiKey: fromAuth, source: "auth" };
+    }
+    const fromEnv = this.env.AI_GATEWAY_API_KEY?.trim();
+    if (fromEnv) {
+      return { apiKey: fromEnv, source: "env" };
+    }
+    return { source: "none" };
+  }
+
+  async setVercelApiKey(apiKey: string): Promise<GafferAuth> {
+    const current = await this.loadAuth();
+    const trimmed = apiKey.trim();
+    const next: GafferAuth = { ...current };
+    if (trimmed) {
+      next.vercel = { apiKey: trimmed };
+    } else {
+      delete next.vercel;
+    }
+    return this.saveAuth(next);
+  }
+
+  async setHarnessModel(selection: HarnessModelConfig): Promise<GafferConfig> {
+    const current = await this.loadConfig();
+    return this.saveConfig({
+      ...current,
+      harnessModel: {
+        provider: selection.provider,
+        model: selection.model.trim(),
+      },
+    });
+  }
+
+  async addMediaModel(model: ConfiguredMediaModel): Promise<GafferConfig> {
+    const current = await this.loadConfig();
+    const id = model.id.trim();
+    if (!id) return current;
+    const exists = current.mediaModels.some(
+      (item) => item.id.toLowerCase() === id.toLowerCase(),
+    );
+    if (exists) return current;
+    return this.saveConfig({
+      ...current,
+      mediaModels: [...current.mediaModels, { ...model, id }],
+    });
+  }
+
+  async removeMediaModel(modelId: string): Promise<GafferConfig> {
+    const current = await this.loadConfig();
+    const target = modelId.trim().toLowerCase();
+    return this.saveConfig({
+      ...current,
+      mediaModels: current.mediaModels.filter(
+        (item) => item.id.toLowerCase() !== target,
+      ),
+    });
+  }
+}

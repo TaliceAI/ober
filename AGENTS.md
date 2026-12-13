@@ -27,6 +27,10 @@ TBD...
 
 The `/workspaces` folder is containing sample data to test the harness in different contexts.
 
+## Postmortems
+
+Larger bugs affecting the system architecture or agent running behaviors must be logged automatically as postmortems in `docs/postmortems/` using the filename format `yyyy-mm-dd-[short-bug-and-issue].md`. Each postmortem should capture the summary, evidence, root causes, fixes, and key learnings.
+
 ## Testing and verification
 
 ### Code level testing

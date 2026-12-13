@@ -7,13 +7,14 @@ import {
 } from "./context.ts";
 import {
   assertPathWithinProject,
+  assertPlanWriteAllowed,
   assertSafeCommandExecution,
   Guardrails,
 } from "./guardrails/index.ts";
 import { SessionLogger } from "./logger.ts";
 import { AgentMemory } from "./memory.ts";
 import { DEFAULT_SYSTEM_PROMPT } from "./prompts/index.ts";
-import { ToolRegistry } from "./tools.ts";
+import { ToolRegistry, type MediaRuntimeAccess } from "./tools.ts";
 import type {
   AgentEvent,
   AgentMessage,
@@ -39,6 +40,7 @@ export interface AgentLoopConfig {
   logger?: SessionLogger | false;
   logDir?: string;
   askQuestion?: AskQuestionHandler;
+  mediaRuntime?: MediaRuntimeAccess;
   maxToolResultChars?: number;
   contextPolicy?: ContextPolicy;
 }
@@ -52,45 +54,43 @@ export interface RunTurnResult {
 
 export class AgentLoop {
   readonly projectDir: string;
-  readonly provider: ModelProvider;
   readonly tools: ToolRegistry;
   readonly memory: AgentMemory;
   readonly guardrails: Guardrails;
-  readonly context: ContextManager;
   readonly logger?: SessionLogger;
 
+  private _provider: ModelProvider;
+  private _context: ContextManager;
+  private readonly contextPolicy?: ContextPolicy;
+  private readonly configuredMaxToolResultChars?: number;
   private readonly baseSystemPrompt: string;
-  private readonly maxToolResultChars: number;
+  private maxToolResultChars: number;
   private readonly maxCompactionRetries: number;
   private readonly listeners = new Set<AgentEventListener>();
   private askQuestionHandler?: AskQuestionHandler;
+  private mediaRuntime?: MediaRuntimeAccess;
   private spentUsd = 0;
 
   constructor(config: AgentLoopConfig) {
-    this.provider = config.provider;
+    this._provider = config.provider;
     this.projectDir = resolve(config.projectDir ?? process.cwd());
     this.baseSystemPrompt = config.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
     this.tools = config.tools ?? new ToolRegistry();
     this.memory = config.memory ?? new AgentMemory();
     this.guardrails = config.guardrails ?? new Guardrails();
     this.askQuestionHandler = config.askQuestion;
+    this.mediaRuntime = config.mediaRuntime;
+    this.contextPolicy = config.contextPolicy;
+    this.configuredMaxToolResultChars = config.maxToolResultChars;
 
     // Provider is the single source of truth for contextWindow & maxOutputTokens
-    this.context = ContextManager.forProvider(
-      this.provider,
-      config.contextPolicy,
+    this._context = ContextManager.forProvider(
+      this._provider,
+      this.contextPolicy,
     );
-    const budget = this.context.getBudget();
-    const defaultToolChars = Math.max(
-      1_024,
-      Math.min(
-        DEFAULT_MAX_TOOL_RESULT_CHARS,
-        Math.floor(budget.maxInputTokens * 0.4),
-      ),
-    );
-    this.maxToolResultChars = Math.max(
-      512,
-      config.maxToolResultChars ?? defaultToolChars,
+    const budget = this._context.getBudget();
+    this.maxToolResultChars = this.computeMaxToolResultChars(
+      budget.maxInputTokens,
     );
     this.maxCompactionRetries = Math.max(
       0,
@@ -113,11 +113,43 @@ export class AgentLoop {
     this.logger?.info("session:start", {
       sessionId: this.memory.sessionId,
       projectDir: this.projectDir,
-      provider: this.provider.name,
+      provider: this._provider.name,
       contextWindow: budget.contextWindow,
       maxInputTokens: budget.maxInputTokens,
       tools: this.tools.list().map((tool) => tool.name),
     });
+  }
+
+  get provider(): ModelProvider {
+    return this._provider;
+  }
+
+  get context(): ContextManager {
+    return this._context;
+  }
+
+  setProvider(provider: ModelProvider): void {
+    const previousName = this._provider.name;
+    this._provider = provider;
+    this._context = ContextManager.forProvider(provider, this.contextPolicy);
+    const budget = this._context.getBudget();
+    this.maxToolResultChars = this.computeMaxToolResultChars(
+      budget.maxInputTokens,
+    );
+    this.logger?.info("model:changed", {
+      previousProvider: previousName,
+      provider: provider.name,
+      contextWindow: budget.contextWindow,
+      maxInputTokens: budget.maxInputTokens,
+    });
+  }
+
+  private computeMaxToolResultChars(maxInputTokens: number): number {
+    const defaultToolChars = Math.max(
+      1_024,
+      Math.min(DEFAULT_MAX_TOOL_RESULT_CHARS, Math.floor(maxInputTokens * 0.4)),
+    );
+    return Math.max(512, this.configuredMaxToolResultChars ?? defaultToolChars);
   }
 
   onEvent(listener: AgentEventListener): () => void {
@@ -131,6 +163,10 @@ export class AgentLoop {
 
   setAskQuestionHandler(handler?: AskQuestionHandler): void {
     this.askQuestionHandler = handler;
+  }
+
+  setMediaRuntime(runtime?: MediaRuntimeAccess): void {
+    this.mediaRuntime = runtime;
   }
 
   async runTurn(
@@ -264,9 +300,36 @@ export class AgentLoop {
     }
   }
 
-  private composeSystemPrompt(): string {
-    const projectContext = `Project directory: ${this.projectDir}\nAll file writes and rm deletions must stay inside this project directory; writing or running rm outside it is forbidden.`;
-    return `${this.baseSystemPrompt}\n\n${projectContext}`;
+  private async composeSystemPrompt(): Promise<string> {
+    const sections = [
+      this.baseSystemPrompt,
+      `Project directory: ${this.projectDir}\nAll file writes and rm deletions must stay inside this project directory; writing or running rm outside it is forbidden.`,
+    ];
+
+    if (this.mediaRuntime) {
+      try {
+        const snapshot = await this.mediaRuntime.getConfiguredModels();
+        const mediaLines =
+          snapshot.mediaModels.length > 0
+            ? snapshot.mediaModels
+                .map(
+                  (model) =>
+                    `${model.category}: ${model.id} (${model.provider}${model.name ? `, ${model.name}` : ""})`,
+                )
+                .join("; ")
+            : "none configured";
+        const gatewayStatus = snapshot.providers.vercel.configured
+          ? "configured"
+          : "not configured (API key missing)";
+        sections.push(
+          `Configured models:\n- Harness LLM: ${snapshot.harnessModel.provider}:${snapshot.harnessModel.model}\n- Vercel AI Gateway: ${gatewayStatus}\n- Generative media models: ${mediaLines}\nUse \`get_configured_models\` for full readiness details and \`generate_media\` to invoke configured media models.`,
+        );
+      } catch {
+        // Ignore dynamic summary errors; agent can still call get_configured_models.
+      }
+    }
+
+    return sections.join("\n\n");
   }
 
   private async invokeModel(
@@ -275,7 +338,7 @@ export class AgentLoop {
     signal?: AbortSignal,
   ): Promise<ModelResponse> {
     const tools = this.tools.toModelDescriptors();
-    const systemPrompt = this.composeSystemPrompt();
+    const systemPrompt = await this.composeSystemPrompt();
     let retries = 0;
     let retryTargetTokens: number | undefined;
 
@@ -503,6 +566,7 @@ export class AgentLoop {
         projectDir: this.projectDir,
         signal,
         askQuestion: this.createToolAskQuestionHandler(step),
+        mediaRuntime: this.mediaRuntime,
         onOutput: ({ stream, chunk }) => {
           if (!chunk) return;
           this.emit({
@@ -637,8 +701,11 @@ export class AgentLoop {
     this.guardrails.addToolRule({
       name: "project-write-boundary",
       check: async (call) => {
-        if (call.name !== "write_file") return { allowed: true };
-        const targetPath = call.args.path;
+        if (call.name !== "write_file" && call.name !== "generate_media") {
+          return { allowed: true };
+        }
+        const targetPath =
+          call.name === "write_file" ? call.args.path : call.args.outputPath;
         if (typeof targetPath !== "string" || !targetPath) {
           return { allowed: true };
         }
@@ -646,6 +713,33 @@ export class AgentLoop {
           await assertPathWithinProject(this.projectDir, targetPath, {
             allowRoot: false,
             action: "Write",
+          });
+          return { allowed: true };
+        } catch (err) {
+          return {
+            allowed: false,
+            reason: err instanceof Error ? err.message : String(err),
+          };
+        }
+      },
+    });
+
+    this.guardrails.addToolRule({
+      name: "plan-immutability",
+      check: async (call) => {
+        if (call.name !== "write_file") return { allowed: true };
+        const targetPath = call.args.path;
+        const content = call.args.content;
+        if (
+          typeof targetPath !== "string" ||
+          !targetPath ||
+          typeof content !== "string"
+        ) {
+          return { allowed: true };
+        }
+        try {
+          await assertPlanWriteAllowed(this.projectDir, targetPath, content, {
+            append: Boolean(call.args.append),
           });
           return { allowed: true };
         } catch (err) {

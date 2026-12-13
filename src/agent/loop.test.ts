@@ -39,6 +39,9 @@ describe("default tool registry", () => {
     expect(names).toContain("run_command");
     expect(names).toContain("probe_media");
     expect(names).toContain("ffmpeg_render");
+    expect(names).toContain("ask_question");
+    expect(names).toContain("get_configured_models");
+    expect(names).toContain("generate_media");
 
     const descriptors = registry.toModelDescriptors();
     expect(descriptors).toHaveLength(defaultTools.length);
@@ -629,7 +632,7 @@ describe("AgentLoop multi-step tool execution", () => {
 
     const provider: ModelProvider = {
       name: "small-window-provider",
-      contextWindow: 3_000,
+      contextWindow: 4_096,
       maxOutputTokens: 700,
       async generate(input): Promise<ModelResponse> {
         callCount += 1;

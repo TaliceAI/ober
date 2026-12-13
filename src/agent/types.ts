@@ -28,8 +28,10 @@ export interface ToolResult {
 
 export interface ModelResponse {
   text?: string;
+  thinking?: string;
   toolCalls?: ToolCall[];
   done?: boolean;
+  doneReason?: string;
   usage?: {
     inputTokens?: number;
     outputTokens?: number;
@@ -39,6 +41,10 @@ export interface ModelResponse {
 
 export interface ModelProvider {
   name: string;
+  /** Maximum total context window (input + output tokens) supported by the model/provider. */
+  contextWindow?: number;
+  /** Maximum output tokens allowed per generation step. */
+  maxOutputTokens?: number;
   generate(input: {
     messages: AgentMessage[];
     systemPrompt: string;
@@ -109,6 +115,17 @@ export type AgentEvent =
       type: "guardrail:blocked";
       reason: string;
       stage: "input" | "tool" | "output";
+    }
+  | {
+      type: "context:compacted";
+      step: number;
+      reason: "threshold" | "overflow_retry";
+      beforeTokens: number;
+      afterTokens: number;
+      contextWindow: number;
+      maxInputTokens: number;
+      messagesBefore: number;
+      messagesAfter: number;
     }
   | { type: "turn:complete"; step: number; finalText: string }
   | { type: "error"; error: Error };

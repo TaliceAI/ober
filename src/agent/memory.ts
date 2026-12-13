@@ -85,6 +85,16 @@ export class AgentMemory {
     this.updatedAt = Date.now();
   }
 
+  replaceMessages(messages: AgentMessage[]): void {
+    this.messages.length = 0;
+    const bounded =
+      messages.length > this.maxMessages
+        ? messages.slice(-this.maxMessages)
+        : messages;
+    this.messages.push(...bounded);
+    this.updatedAt = Date.now();
+  }
+
   snapshot(): SessionSnapshot {
     return {
       sessionId: this.sessionId,

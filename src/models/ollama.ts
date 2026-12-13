@@ -8,6 +8,8 @@ import type { ModelServiceHealth } from "./types.ts";
 
 export const DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434";
 export const DEFAULT_OLLAMA_MODEL = "ornith-1.5:9b";
+export const DEFAULT_OLLAMA_NUM_CTX = 32_768;
+export const DEFAULT_OLLAMA_MAX_OUTPUT_TOKENS = 8_192;
 export type OllamaThinkingLevel = boolean | "low" | "medium" | "high";
 export const DEFAULT_OLLAMA_THINK: OllamaThinkingLevel = "low";
 
@@ -16,6 +18,43 @@ export interface OllamaProviderConfig {
   baseUrl?: string;
   temperature?: number;
   think?: OllamaThinkingLevel;
+  numCtx?: number;
+  maxOutputTokens?: number;
+}
+
+function resolveNumCtx(configured?: number): number {
+  if (
+    typeof configured === "number" &&
+    Number.isFinite(configured) &&
+    configured > 0
+  ) {
+    return Math.floor(configured);
+  }
+  const fromEnv = process.env.OLLAMA_NUM_CTX
+    ? Number.parseInt(process.env.OLLAMA_NUM_CTX, 10)
+    : Number.NaN;
+  if (Number.isFinite(fromEnv) && fromEnv > 0) {
+    return fromEnv;
+  }
+  return DEFAULT_OLLAMA_NUM_CTX;
+}
+
+function resolveMaxOutputTokens(numCtx: number, configured?: number): number {
+  const maxAllowed = Math.max(256, Math.floor(numCtx * 0.5));
+  if (
+    typeof configured === "number" &&
+    Number.isFinite(configured) &&
+    configured > 0
+  ) {
+    return Math.min(Math.floor(configured), maxAllowed);
+  }
+  const fromEnv = process.env.OLLAMA_NUM_PREDICT
+    ? Number.parseInt(process.env.OLLAMA_NUM_PREDICT, 10)
+    : Number.NaN;
+  if (Number.isFinite(fromEnv) && fromEnv > 0) {
+    return Math.min(fromEnv, maxAllowed);
+  }
+  return Math.min(DEFAULT_OLLAMA_MAX_OUTPUT_TOKENS, maxAllowed);
 }
 
 interface OllamaToolCall {
@@ -29,9 +68,12 @@ interface OllamaChatResponse {
   message?: {
     role: string;
     content?: string;
+    thinking?: string;
     tool_calls?: OllamaToolCall[];
   };
   done?: boolean;
+  done_reason?: string;
+  error?: string;
   prompt_eval_count?: number;
   eval_count?: number;
 }
@@ -47,6 +89,9 @@ export class OllamaProvider implements ModelProvider {
   readonly name: string;
   readonly model: string;
   readonly baseUrl: string;
+  readonly numCtx: number;
+  readonly contextWindow: number;
+  readonly maxOutputTokens: number;
   private readonly temperature?: number;
   private readonly think: OllamaThinkingLevel;
 
@@ -55,6 +100,12 @@ export class OllamaProvider implements ModelProvider {
     const rawHost =
       config?.baseUrl ?? process.env.OLLAMA_HOST ?? DEFAULT_OLLAMA_HOST;
     this.baseUrl = rawHost.replace(/\/+$/, "");
+    this.numCtx = resolveNumCtx(config?.numCtx);
+    this.contextWindow = this.numCtx;
+    this.maxOutputTokens = resolveMaxOutputTokens(
+      this.numCtx,
+      config?.maxOutputTokens,
+    );
     this.temperature = config?.temperature;
     this.think = config?.think ?? DEFAULT_OLLAMA_THINK;
     this.name = `ollama:${this.model}`;
@@ -104,15 +155,21 @@ export class OllamaProvider implements ModelProvider {
 
     const shouldStream = Boolean(input.onToken);
 
+    const options: Record<string, unknown> = {
+      num_ctx: this.numCtx,
+      num_predict: this.maxOutputTokens,
+      ...(this.temperature !== undefined
+        ? { temperature: this.temperature }
+        : {}),
+    };
+
     const body: Record<string, unknown> = {
       model: this.model,
       messages,
       stream: shouldStream,
+      options,
       ...(tools ? { tools } : {}),
       ...(this.think !== undefined ? { think: this.think } : {}),
-      ...(this.temperature !== undefined
-        ? { options: { temperature: this.temperature } }
-        : {}),
     };
 
     const response = await fetch(`${this.baseUrl}/api/chat`, {
@@ -145,8 +202,10 @@ export class OllamaProvider implements ModelProvider {
     const decoder = new TextDecoder();
     let buffer = "";
     let fullText = "";
+    let fullThinking = "";
     const rawToolCalls: OllamaToolCall[] = [];
-    let done = true;
+    let receivedDone = false;
+    let doneReason: string | undefined;
     let inputTokens: number | undefined;
     let outputTokens: number | undefined;
 
@@ -154,6 +213,15 @@ export class OllamaProvider implements ModelProvider {
       const trimmed = line.trim();
       if (!trimmed) return;
       const chunk = JSON.parse(trimmed) as OllamaChatResponse;
+
+      if (chunk.error) {
+        throw new Error(`Ollama /api/chat stream error: ${chunk.error}`);
+      }
+
+      const thinkingDelta = chunk.message?.thinking;
+      if (thinkingDelta) {
+        fullThinking += thinkingDelta;
+      }
 
       const delta = chunk.message?.content;
       if (delta) {
@@ -165,8 +233,11 @@ export class OllamaProvider implements ModelProvider {
         rawToolCalls.push(...chunk.message.tool_calls);
       }
 
-      if (chunk.done !== undefined) {
-        done = chunk.done;
+      if (chunk.done === true) {
+        receivedDone = true;
+      }
+      if (chunk.done_reason !== undefined) {
+        doneReason = chunk.done_reason;
       }
       if (chunk.prompt_eval_count !== undefined) {
         inputTokens = chunk.prompt_eval_count;
@@ -202,8 +273,10 @@ export class OllamaProvider implements ModelProvider {
     const toolCalls = this.mapToolCalls(rawToolCalls);
     return {
       text: fullText,
+      ...(fullThinking ? { thinking: fullThinking } : {}),
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
-      done: toolCalls.length === 0 && done,
+      done: toolCalls.length === 0 && receivedDone,
+      doneReason: doneReason ?? (receivedDone ? undefined : "incomplete"),
       usage: {
         inputTokens,
         outputTokens,
@@ -213,11 +286,17 @@ export class OllamaProvider implements ModelProvider {
   }
 
   private toModelResponse(data: OllamaChatResponse): ModelResponse {
+    if (data.error) {
+      throw new Error(`Ollama /api/chat error: ${data.error}`);
+    }
     const toolCalls = this.mapToolCalls(data.message?.tool_calls ?? []);
+    const thinking = data.message?.thinking;
     return {
       text: data.message?.content ?? "",
+      ...(thinking ? { thinking } : {}),
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       done: toolCalls.length === 0 && (data.done ?? true),
+      doneReason: data.done_reason,
       usage: {
         inputTokens: data.prompt_eval_count,
         outputTokens: data.eval_count,

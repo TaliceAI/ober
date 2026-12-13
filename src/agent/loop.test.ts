@@ -265,6 +265,7 @@ describe("AgentLoop multi-step tool execution", () => {
         if (callCount === 1) {
           return {
             text: "",
+            thinking: "I will create storyboard.md first.",
             done: false,
             toolCalls: [
               {
@@ -281,7 +282,7 @@ describe("AgentLoop multi-step tool execution", () => {
 
         if (callCount === 2) {
           return {
-            text: "",
+            text: "Now verifying storyboard.md.",
             done: false,
             toolCalls: [
               {
@@ -314,7 +315,7 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(seenToolNames).toContain("write_file");
     expect(seenToolNames).toContain("read_file");
 
-    // Step 2 should see: user -> assistant(toolCalls) -> tool(write_file)
+    // Step 2 sees: user -> ephemeral assistant(write_file) -> ephemeral tool(write_file)
     const step2Messages = seenMessagesPerStep[1] ?? [];
     expect(step2Messages.map((m) => m.role)).toEqual([
       "user",
@@ -324,16 +325,32 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(step2Messages[1]?.toolCalls?.[0]?.name).toBe("write_file");
     expect(step2Messages[2]?.toolName).toBe("write_file");
 
-    // Step 3 should include the read_file tool result
+    // Step 3 sees persisted user + step 1 thought + ONLY step 2's ephemeral tool exchange
+    // (step 1's stale write_file tool result is NOT kept in context)
     const step3Messages = seenMessagesPerStep[2] ?? [];
     expect(step3Messages.map((m) => m.role)).toEqual([
       "user",
       "assistant",
-      "tool",
       "assistant",
       "tool",
     ]);
-    expect(step3Messages[4]?.content).toContain("# Storyboard");
+    expect(step3Messages[1]?.content).toContain("create storyboard.md first");
+    expect(step3Messages[2]?.toolCalls?.[0]?.name).toBe("read_file");
+    expect(step3Messages[3]?.toolName).toBe("read_file");
+    expect(step3Messages[3]?.content).toContain("# Storyboard");
+
+    // Persistent memory stores ONLY user inputs and assistant responses/thoughts (zero tool results)
+    const stored = loop.memory.getMessages();
+    expect(
+      stored.every((m) => m.role === "user" || m.role === "assistant"),
+    ).toBe(true);
+    expect(stored.every((m) => !m.toolCalls)).toBe(true);
+    expect(stored.map((m) => m.content)).toEqual([
+      "Create and verify a storyboard file.",
+      "I will create storyboard.md first.",
+      "Now verifying storyboard.md.",
+      "Storyboard written and verified.",
+    ]);
   });
 
   it("blocks writes outside projectDir via AgentLoop guardrail", async () => {
@@ -469,5 +486,372 @@ describe("AgentLoop multi-step tool execution", () => {
 
     expect(combinedStdout).toContain("building-frame-1");
     expect(combinedStderr).toContain("progress-err");
+  });
+
+  it("throws an error instead of silently completing when the model hits token/context limit", async () => {
+    const projectDir = await createTempDir("talice-gaffer-trunc-proj-");
+    const events: AgentEvent[] = [];
+    let callCount = 0;
+
+    const provider: ModelProvider = {
+      name: "mock-provider",
+      async generate(): Promise<ModelResponse> {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            text: "Checking environment first.",
+            done: false,
+            toolCalls: [
+              {
+                id: "call_ls",
+                name: "list_files",
+                args: { path: "." },
+              },
+            ],
+          };
+        }
+        return {
+          text: "",
+          thinking: "ran out of context while thinking",
+          done: true,
+          doneReason: "length",
+          usage: { inputTokens: 3416, outputTokens: 680, estimatedCostUsd: 0 },
+        };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createDefaultToolRegistry(),
+      logger: false,
+    });
+    loop.onEvent((event) => events.push(event));
+
+    await expect(loop.runTurn("Create a video.")).rejects.toThrow(
+      /truncated at step 2.*doneReason=length.*inputTokens=3416.*outputTokens=680/,
+    );
+    expect(events.some((e) => e.type === "turn:complete")).toBe(false);
+    expect(events.some((e) => e.type === "error")).toBe(true);
+  });
+
+  it("throws an error when the model stream ends prematurely with done=false and no tool calls", async () => {
+    const projectDir = await createTempDir("talice-gaffer-incomp-proj-");
+    const events: AgentEvent[] = [];
+
+    const provider: ModelProvider = {
+      name: "mock-provider",
+      async generate(): Promise<ModelResponse> {
+        return {
+          text: "",
+          done: false,
+          doneReason: "incomplete",
+        };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createDefaultToolRegistry(),
+      logger: false,
+    });
+    loop.onEvent((event) => events.push(event));
+
+    await expect(loop.runTurn("Create a video.")).rejects.toThrow(
+      /ended prematurely at step 1.*doneReason=incomplete/,
+    );
+    expect(events.some((e) => e.type === "turn:complete")).toBe(false);
+    expect(events.some((e) => e.type === "error")).toBe(true);
+  });
+
+  it("truncates oversized ephemeral tool outputs before passing them to the next step and never persists them in memory", async () => {
+    const projectDir = await createTempDir("talice-gaffer-cap-proj-");
+    const seenToolMessages: string[] = [];
+    let callCount = 0;
+
+    const provider: ModelProvider = {
+      name: "mock-provider",
+      async generate(input): Promise<ModelResponse> {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            text: "",
+            done: false,
+            toolCalls: [
+              {
+                id: "call_big",
+                name: "run_command",
+                args: {
+                  command:
+                    "python3 -c \"print('HEADER-' + 'A' * 5000 + '-FOOTER')\"",
+                },
+              },
+            ],
+          };
+        }
+        for (const msg of input.messages) {
+          if (msg.role === "tool") seenToolMessages.push(msg.content);
+        }
+        return { text: "Done.", done: true };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createDefaultToolRegistry(),
+      logger: false,
+      maxToolResultChars: 1000,
+    });
+
+    const result = await loop.runTurn("Run big command.");
+    expect(result.ok).toBe(true);
+    expect(seenToolMessages).toHaveLength(1);
+    const parsed = JSON.parse(seenToolMessages[0]!) as {
+      truncated: boolean;
+      outputPreview: string;
+    };
+    expect(parsed.truncated).toBe(true);
+    expect(parsed.outputPreview).toContain("HEADER-");
+    expect(parsed.outputPreview).toContain("-FOOTER");
+    expect(parsed.outputPreview).toContain("[truncated");
+    expect(loop.memory.getMessages().every((m) => m.role !== "tool")).toBe(
+      true,
+    );
+  });
+
+  it("proactively compacts context before exceeding provider contextWindow across multi-step tool loops", async () => {
+    const projectDir = await createTempDir("talice-gaffer-compact-proj-");
+    const events: AgentEvent[] = [];
+    const observedRequestTokens: number[] = [];
+    let callCount = 0;
+
+    const provider: ModelProvider = {
+      name: "small-window-provider",
+      contextWindow: 3_000,
+      maxOutputTokens: 700,
+      async generate(input): Promise<ModelResponse> {
+        callCount += 1;
+        const approxChars =
+          input.systemPrompt.length +
+          JSON.stringify(input.tools).length +
+          JSON.stringify(input.messages).length;
+        observedRequestTokens.push(Math.ceil(approxChars / 3));
+
+        // Verify valid message ordering on every call
+        expect(input.messages[0]?.role).toBe("user");
+        for (let i = 0; i < input.messages.length; i += 1) {
+          if (input.messages[i]!.role === "tool") {
+            expect(i).toBeGreaterThan(0);
+          }
+        }
+
+        if (callCount <= 5) {
+          return {
+            text: `Inspecting batch ${callCount}.`,
+            done: false,
+            toolCalls: [
+              {
+                id: `call_cmd_${callCount}`,
+                name: "run_command",
+                args: {
+                  command: `python3 -c "print('BATCH-${callCount}-' + 'X' * 1500)"`,
+                },
+              },
+            ],
+          };
+        }
+
+        return {
+          text: "All 5 batches inspected within context budget.",
+          done: true,
+          doneReason: "stop",
+        };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createDefaultToolRegistry(),
+      logger: false,
+      maxToolResultChars: 2_000,
+    });
+    loop.onEvent((event) => events.push(event));
+
+    const result = await loop.runTurn("Inspect 5 large batches and summarize.");
+    expect(result.ok).toBe(true);
+    expect(result.finalText).toContain("All 5 batches inspected");
+
+    const compactionEvents = events.filter(
+      (e): e is Extract<AgentEvent, { type: "context:compacted" }> =>
+        e.type === "context:compacted",
+    );
+    expect(compactionEvents.length).toBeGreaterThan(0);
+    for (const ev of compactionEvents) {
+      expect(ev.afterTokens).toBeLessThanOrEqual(ev.maxInputTokens);
+      expect(ev.afterTokens).toBeLessThan(ev.beforeTokens);
+    }
+  });
+
+  it("compacts and retries automatically when a step truncates with doneReason=length", async () => {
+    const projectDir = await createTempDir("talice-gaffer-retry-len-proj-");
+    const events: AgentEvent[] = [];
+    let callCount = 0;
+    let sawCompactedRetry = false;
+
+    const provider: ModelProvider = {
+      name: "retry-provider",
+      contextWindow: 16_384,
+      async generate(input): Promise<ModelResponse> {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            text: "Step 1 work.",
+            done: false,
+            toolCalls: [
+              {
+                id: "call_1",
+                name: "run_command",
+                args: { command: "python3 -c \"print('D' * 4000)\"" },
+              },
+            ],
+            usage: { inputTokens: 800, outputTokens: 100 },
+          };
+        }
+        if (callCount === 2) {
+          return {
+            text: "Step 2 work.",
+            done: false,
+            toolCalls: [
+              {
+                id: "call_2",
+                name: "run_command",
+                args: { command: "python3 -c \"print('E' * 4000)\"" },
+              },
+            ],
+            usage: { inputTokens: 3000, outputTokens: 100 },
+          };
+        }
+        if (callCount === 3) {
+          // Simulate step 3 hitting doneReason="length" with empty output
+          return {
+            text: "",
+            thinking: "ran out of room...",
+            done: true,
+            doneReason: "length",
+            usage: { inputTokens: 8000, outputTokens: 8384 },
+          };
+        }
+
+        // Retry after reactive compaction should have fewer/smaller messages
+        sawCompactedRetry = input.messages.some((m) =>
+          m.content.includes("compacted"),
+        );
+        return {
+          text: "Recovered after context compaction!",
+          done: true,
+          doneReason: "stop",
+          usage: { inputTokens: 2000, outputTokens: 60 },
+        };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createDefaultToolRegistry(),
+      logger: false,
+    });
+    loop.onEvent((event) => events.push(event));
+
+    const result = await loop.runTurn("Run work and recover if truncated.");
+    expect(result.ok).toBe(true);
+    expect(result.steps).toBe(3);
+    expect(result.finalText).toBe("Recovered after context compaction!");
+    expect(sawCompactedRetry).toBe(true);
+    expect(
+      events.some(
+        (e) => e.type === "context:compacted" && e.reason === "overflow_retry",
+      ),
+    ).toBe(true);
+  });
+
+  it("compacts and retries when the provider throws a context-overflow error", async () => {
+    const projectDir = await createTempDir("talice-gaffer-overflow-err-proj-");
+    const events: AgentEvent[] = [];
+    let callCount = 0;
+
+    const provider: ModelProvider = {
+      name: "overflow-err-provider",
+      contextWindow: 16_384,
+      async generate(): Promise<ModelResponse> {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            text: "Running command.",
+            done: false,
+            toolCalls: [
+              {
+                id: "call_big_out",
+                name: "run_command",
+                args: { command: "python3 -c \"print('F' * 5000)\"" },
+              },
+            ],
+          };
+        }
+        if (callCount === 2) {
+          throw new Error(
+            "Ollama /api/chat failed (400): context window exceeded",
+          );
+        }
+        return {
+          text: "Completed after overflow retry.",
+          done: true,
+          doneReason: "stop",
+        };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createDefaultToolRegistry(),
+      logger: false,
+    });
+    loop.onEvent((event) => events.push(event));
+
+    const result = await loop.runTurn("Recover from overflow error.");
+    expect(result.ok).toBe(true);
+    expect(result.finalText).toBe("Completed after overflow retry.");
+    expect(
+      events.some(
+        (e) => e.type === "context:compacted" && e.reason === "overflow_retry",
+      ),
+    ).toBe(true);
+  });
+
+  it("derives contextWindow and reserveOutputTokens solely from provider", async () => {
+    const projectDir = await createTempDir("talice-gaffer-sot-proj-");
+    const provider: ModelProvider = {
+      name: "custom-provider",
+      contextWindow: 12_000,
+      maxOutputTokens: 2_000,
+      async generate(): Promise<ModelResponse> {
+        return { text: "ok", done: true };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      logger: false,
+      contextPolicy: { compactionTriggerRatio: 0.7 },
+    });
+
+    const budget = loop.context.getBudget();
+    expect(budget.contextWindow).toBe(12_000);
+    expect(budget.reserveOutputTokens).toBe(2_000);
   });
 });

@@ -31,6 +31,10 @@ The `/workspaces` folder is containing sample data to test the harness in differ
 
 Larger bugs affecting the system architecture or agent running behaviors must be logged automatically as postmortems in `docs/postmortems/` using the filename format `yyyy-mm-dd-[short-bug-and-issue].md`. Each postmortem should capture the summary, evidence, root causes, fixes, and key learnings.
 
+## Changelog
+
+Updating `docs/changelog.md` is **mandatory** whenever a major feature is added or a bug is fixed. Add the entry under today's date (`## yyyy-mm-dd`, newest first) in the right section: **Added**, **Changed**, **Fixed** or **Removed**. Write one short line per change, and link the postmortem when there is one. Update the changelog in the same commit as the change.
+
 ## Testing and verification
 
 ### Code level testing

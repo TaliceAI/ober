@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to Talice Gaffer are recorded here, newest first. Add an entry for every major feature and every bug fix (see `AGENTS.md`).
+
+Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Removed**. Link a postmortem when there is one.
+
+## 2026-12-16
+
+### Added
+
+- **Ping provider**: a local LLM server with an OpenAI-compatible API, usable as the harness model. It has model discovery, a health check and a real context window from the server. You can configure it in `~/.talice` (`providers.ping.baseUrl`, `PING_BASE_URL`) and in the Model modal.
+- **Plan approval workflow**: `PLAN.md` moves through `none → pending_approval → approved ↔ revision_pending`. Asset generation and rendering stay blocked until the user approves the plan through the new `request_plan_approval` tool. When the user asks for edits, the plan unlocks so the agent can revise it and ask for approval again.
+- **`update_plan_tasks` tool**: ticks or unticks a single `PLAN.md` checkbox by index or by matching text, so the agent no longer rewrites the whole file.
+- **`ffmpeg_compress_image` tool**: shrinks images so they fit the inline image limit for video models.
+- **Project Files panel**: clicking an entry opens it with the OS default app, or shows it in the file explorer if there is no default app.
+- **Plan panel**: shows `Awaiting Approval` and `Revision` in its title, and reads numbered checklists (`1. [ ]`).
+
+### Changed
+
+- Split the agent runtime into modules: `agent/context/` (estimate, sequence, summary, truncate, manager), `agent/loop/` (model invoker, tool executor, project rules) and `agent/plan/`.
+- Moved the shared ffmpeg process handling into `ffmpeg-runner.ts`.
+- The Vercel and Ping providers now share one `OpenAiCompatibleProvider` client.
+- Tools now declare `sideEffects` (`none`, `interactive` or `mutating`), and the loop flags repeated read-only calls when nothing has changed in between.
+- `generate_media` now refuses video input images over 180 KB and tells the agent to call `ffmpeg_compress_image`. It no longer transcodes them silently.
+
+### Fixed
+
+- **Tool amnesia loop**: tool calls and their results are now kept in memory instead of being dropped after one step. Compaction keeps tool call/result groups together and preserves user prompts and `ask_question` answers. See [postmortem](postmortems/2026-12-13-tool-amnesia-loop-and-plan-approval-workflow.md).
+- **User prompts evicted from memory**: `AgentMemory` now holds up to 1000 messages, always keeps the first user prompt, and never leaves a `tool` message without its call.
+- **HeyGen video resolution**: resolution tiers (`480p`, `720p`→`768p`, `1080p`, `2k`) are now sent in `providerOptions.heygen.resolution`.
+- **Vercel video request size**: oversized inline images no longer cause HTTP 413 errors from `/video-model/start`.
+
+### Removed
+
+- `guardrails/plan-guard.ts`, replaced by `agent/plan/`.
+
+## 2026-12-13
+
+### Added
+
+- Persistent `~/.talice` config and auth store.
+- Vercel AI Gateway provider, Ollama discovery and a Vercel media client.
+- `get_configured_models` and `generate_media` agent tools.
+- Interactive header menu with Model, About and Help modals.
+- Plan panel placed in the top 70% of the screen, with a dynamic Project Files sidebar.
+- `PlanPanel` for viewing `PLAN.md` progress.
+
+### Changed
+
+- Reworked the agent loop, memory management and context compaction.
+- Only checkboxes can change in `PLAN.md` after it is created, and the system prompt is more detailed.
+
+### Fixed
+
+- The agent no longer stops silently at Ollama's 4096-token context limit ([postmortem](postmortems/2026-12-12-ollama-4096-context-silent-stop.md)).
+- The context window no longer fills up without being compacted ([postmortem](postmortems/2026-12-13-context-overflow-without-compaction.md)).
+- Fewer wasted agent steps, and the agent now knows which media models are configured ([postmortem](postmortems/2026-12-13-excessive-steps-and-unaware-media-models.md)).
+
+## 2026-12-12
+
+### Added
+
+- `run_command` output now streams into the agent loop. `ToolExecutionWidget` and `CommandOutputBuffer` show live tool output in the TUI.
+
+### Changed
+
+- ffmpeg, probe and run-command tools decode stdout and stderr with `StringDecoder`.

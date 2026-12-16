@@ -18,7 +18,7 @@ export const ffmpegRenderToolDefinition: PluginToolDefinition = {
         type: "array",
         items: { type: "string" },
         description:
-          'Array of ffmpeg CLI arguments (excluding the leading \'ffmpeg\' binary name), e.g. ["-y", "-i", "input.mp4", "-t", "5", "output.mp4"].',
+          'Array of ffmpeg CLI arguments (excluding the leading \'ffmpeg\' binary name), e.g. ["-y", "-i", "input.mp4", "-t", "5", "output.mp4"] or synthetic lavfi color+tone ["-y", "-f", "lavfi", "-i", "color=c=tomato:s=1280x720:d=5", "-f", "lavfi", "-i", "sine=frequency=440:duration=5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "out.mp4"].',
       },
       cwd: {
         type: "string",

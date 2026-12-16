@@ -30,7 +30,7 @@ export function createFfmpegPlugin(
     description:
       "Local media rendering, transcoding, image compression, and stream inspection powered by FFmpeg and FFprobe.",
     instructions:
-      "Use ffmpeg_render for video/audio compositing, trimming, concatenation, scaling, and encoding; ffmpeg_compress_image to downscale and JPEG-compress oversized keyframes before passing them to video models; and probe_media to inspect duration, resolution, codecs, and streams.",
+      "Use ffmpeg_render for video/audio compositing, trimming, concatenation, scaling, encoding, and synthetic lavfi sources (`-f lavfi -i color=c=...:s=...:d=...` and `-f lavfi -i sine=frequency=...:duration=...`); ffmpeg_compress_image to downscale and JPEG-compress oversized keyframes before passing them to video models; and probe_media to inspect duration, resolution, codecs, and streams.",
     defaultEnabled: true,
     capabilities: {
       streaming: true,

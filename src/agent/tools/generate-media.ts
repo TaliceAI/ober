@@ -11,6 +11,7 @@ import {
   generateVercelVideo,
   inferMimeTypeFromPath,
   transcribeVercelAudio,
+  VERCEL_VIDEO_INLINE_IMAGE_MAX_BYTES,
   type MediaInputFile,
 } from "../../models/vercel-media.ts";
 import { assertPathWithinProject } from "../guardrails/path-guard.ts";
@@ -97,6 +98,7 @@ async function resolveInputMediaFile(
   projectDir: string,
   ref: string,
   fallbackMime: string,
+  options?: { maxRawBytes?: number },
 ): Promise<MediaInputFile> {
   const trimmed = ref.trim();
   if (/^https?:\/\//i.test(trimmed)) {
@@ -112,9 +114,21 @@ async function resolveInputMediaFile(
     action: "Read",
   });
   const bytes = await readFile(resolvedPath);
+  const mediaType = inferMimeTypeFromPath(resolvedPath, fallbackMime);
+
+  // Local preprocessing is not this tool's job: point the agent at the
+  // ffmpeg tool instead of silently transcoding.
+  if (options?.maxRawBytes && bytes.byteLength > options.maxRawBytes) {
+    const parsed = parse(trimmed);
+    const suggestion = join(parsed.dir, `${parsed.name}_small.jpg`);
+    throw new Error(
+      `Input image "${trimmed}" is ${bytes.byteLength} bytes, over the ${options.maxRawBytes}-byte limit for inline video images (Vercel AI Gateway rejects video requests over 300KB). Call ffmpeg_compress_image with inputPath "${trimmed}" and outputPath "${suggestion}", then pass that file as inputImage (or pass an https:// URL).`,
+    );
+  }
+
   return {
     source: "file",
-    mediaType: inferMimeTypeFromPath(resolvedPath, fallbackMime),
+    mediaType,
     data: bytes.toString("base64"),
   };
 }
@@ -136,7 +150,7 @@ function buildIndexedOutputPath(
 export const generateMediaTool: AgentTool<GenerateMediaArgs> = {
   name: "generate_media",
   description:
-    "Generate image, video, or speech audio assets, or transcribe audio, using configured Vercel AI Gateway media models and save outputs inside the project directory.",
+    "AI inference only: generate image, video, or speech audio assets, or transcribe audio, using configured Vercel AI Gateway media models, saving outputs inside the project directory. For local processing (resize, compress, trim, concat) use ffmpeg_compress_image or ffmpeg_render.",
   category: "media",
   parameters: {
     type: "object",
@@ -170,11 +184,13 @@ export const generateMediaTool: AgentTool<GenerateMediaArgs> = {
       },
       resolution: {
         type: "string",
-        description: "Video resolution, e.g. '720p', '1080p'.",
+        description:
+          "Video resolution, e.g. '1280x720', '1920x1080', or tier like '768p'/'1080p' (optional; omit to use the model default).",
       },
       duration: {
         type: "number",
-        description: "Video duration in seconds.",
+        description:
+          "Video duration in seconds (many video models like HeyGen require >= 5s; trim shorter clips with ffmpeg_render).",
       },
       fps: {
         type: "number",
@@ -194,8 +210,7 @@ export const generateMediaTool: AgentTool<GenerateMediaArgs> = {
       },
       inputImage: {
         type: "string",
-        description:
-          "Local project image path or https:// URL for i2v/editing.",
+        description: `Local project image path or https:// URL for i2v/editing. For video, local images must be <= ${VERCEL_VIDEO_INLINE_IMAGE_MAX_BYTES} bytes; shrink larger ones with ffmpeg_compress_image first.`,
       },
       inputImages: {
         type: "array",
@@ -400,7 +415,9 @@ export const generateMediaTool: AgentTool<GenerateMediaArgs> = {
             : undefined;
 
       const inputImage = inputImageRef
-        ? await resolveInputMediaFile(projectDir, inputImageRef, "image/png")
+        ? await resolveInputMediaFile(projectDir, inputImageRef, "image/png", {
+            maxRawBytes: VERCEL_VIDEO_INLINE_IMAGE_MAX_BYTES,
+          })
         : undefined;
 
       const result = await generateVercelVideo({

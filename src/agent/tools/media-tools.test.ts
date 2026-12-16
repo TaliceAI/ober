@@ -83,6 +83,7 @@ function createMockMediaRuntime(options?: {
       },
       providers: {
         ollama: { baseUrl: "http://127.0.0.1:11434" },
+        ping: { baseUrl: "http://127.0.0.1:7464/v1" },
         vercel: {
           baseUrl,
           configured: Boolean(apiKey),
@@ -630,5 +631,219 @@ describe("generate_media tool", () => {
     // Ensure temp project wasn't polluted
     await writeFile(join(projectDir, "keep.txt"), "ok", "utf8");
     expect(existsSync(join(projectDir, "keep.txt"))).toBe(true);
+  });
+
+  it("maps HeyGen resolution shorthand into providerOptions.heygen.resolution instead of top-level resolution", async () => {
+    const projectDir = await createTempDir();
+    const registry = createDefaultToolRegistry();
+    const mediaRuntime = createMockMediaRuntime({ apiKey: "vck_test_123" });
+    const fakeMp4 = Buffer.from("000000206674797069736f6d", "hex");
+
+    let capturedStartBody: Record<string, unknown> = {};
+
+    mockFetch(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith("/video-model/start")) {
+        capturedStartBody = JSON.parse(String(init?.body)) as Record<
+          string,
+          unknown
+        >;
+        return new Response(
+          JSON.stringify({ operation: { jobId: "op_hg_1" } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (urlStr.endsWith("/video-model/status")) {
+        return new Response(
+          JSON.stringify({
+            status: "completed",
+            videos: [
+              {
+                type: "base64",
+                data: fakeMp4.toString("base64"),
+                mediaType: "video/mp4",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      throw new Error(`Unexpected URL: ${urlStr}`);
+    });
+
+    const res = await registry.execute(
+      {
+        id: "tc_hg_res",
+        name: "generate_media",
+        args: {
+          kind: "video",
+          model: "heygen/heygen-video-1",
+          prompt: "A smiling man telling a joke",
+          resolution: "1080p",
+          duration: 5,
+          outputPath: "clips/shot1.mp4",
+          pollIntervalMs: 10,
+        },
+      },
+      { sessionId: "ses_test", projectDir, mediaRuntime },
+    );
+
+    expect(res.ok).toBe(true);
+    expect(capturedStartBody.resolution).toBeUndefined();
+    expect(capturedStartBody.providerOptions).toEqual({
+      heygen: { resolution: "1080p" },
+    });
+  });
+
+  it("rejects oversized local video inputImage without ffmpeg, and accepts it after ffmpeg_compress_image", async () => {
+    const projectDir = await createTempDir();
+    const registry = createDefaultToolRegistry();
+    const mediaRuntime = createMockMediaRuntime({ apiKey: "vck_test_123" });
+    const fakeMp4 = Buffer.from("000000206674797069736f6d", "hex");
+
+    // Generate a real high-entropy PNG > 180KB via ffmpeg (testsrc2 at 1920x1080)
+    const bigPngPath = join(projectDir, "big_kf.png");
+    const proc = Bun.spawnSync([
+      "ffmpeg",
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=1920x1080:duration=1",
+      "-frames:v",
+      "1",
+      bigPngPath,
+    ]);
+    if (proc.exitCode !== 0) {
+      // Skip only if ffmpeg isn't installed in environment
+      return;
+    }
+    const rawPng = await readFile(bigPngPath);
+    expect(rawPng.byteLength).toBeGreaterThan(180_000);
+
+    let startCalls = 0;
+    let capturedImage: {
+      type?: string;
+      mediaType?: string;
+      data?: string;
+    } = {};
+
+    mockFetch(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith("/video-model/start")) {
+        startCalls += 1;
+        const body = JSON.parse(String(init?.body)) as {
+          image?: { type?: string; mediaType?: string; data?: string };
+        };
+        capturedImage = body.image ?? {};
+        return new Response(
+          JSON.stringify({ operation: { jobId: "op_img_comp" } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (urlStr.endsWith("/video-model/status")) {
+        return new Response(
+          JSON.stringify({
+            status: "completed",
+            videos: [
+              {
+                type: "base64",
+                data: fakeMp4.toString("base64"),
+                mediaType: "video/mp4",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      throw new Error(`Unexpected URL: ${urlStr}`);
+    });
+
+    const videoArgs = {
+      kind: "video",
+      model: "heygen/heygen-video-1",
+      prompt: "Animate keyframe",
+      duration: 5,
+      outputPath: "clips/i2v.mp4",
+      pollIntervalMs: 10,
+    };
+    const ctx = { sessionId: "ses_test", projectDir, mediaRuntime };
+
+    // 1) generate_media does no local transcoding: it refuses and points to the ffmpeg tool
+    const rejected = await registry.execute(
+      {
+        id: "tc_big_i2v",
+        name: "generate_media",
+        args: { ...videoArgs, inputImage: "big_kf.png" },
+      },
+      ctx,
+    );
+    expect(rejected.ok).toBe(false);
+    expect(rejected.error).toContain("ffmpeg_compress_image");
+    expect(rejected.error).toContain("big_kf_small.jpg");
+    expect(startCalls).toBe(0);
+
+    // 2) ffmpeg_compress_image writes a JPEG within the gateway budget
+    const compressed = await registry.execute(
+      {
+        id: "tc_compress",
+        name: "ffmpeg_compress_image",
+        args: { inputPath: "big_kf.png", outputPath: "big_kf_small.jpg" },
+      },
+      ctx,
+    );
+    expect(compressed.ok).toBe(true);
+    const out = compressed.output as {
+      bytes: number;
+      originalBytes: number;
+      withinLimit: boolean;
+    };
+    expect(out.withinLimit).toBe(true);
+    expect(out.bytes).toBeLessThanOrEqual(180_000);
+    expect(out.originalBytes).toBe(rawPng.byteLength);
+
+    // 3) generate_media accepts the compressed file as-is
+    const res = await registry.execute(
+      {
+        id: "tc_small_i2v",
+        name: "generate_media",
+        args: { ...videoArgs, inputImage: "big_kf_small.jpg" },
+      },
+      ctx,
+    );
+    expect(res.ok).toBe(true);
+    expect(capturedImage.type).toBe("file");
+    expect(capturedImage.mediaType).toBe("image/jpeg");
+    const sentBytes = Buffer.from(capturedImage.data!, "base64").byteLength;
+    expect(sentBytes).toBe(out.bytes);
+  });
+
+  it("ffmpeg_compress_image validates its paths", async () => {
+    const projectDir = await createTempDir();
+    const registry = createDefaultToolRegistry();
+    const ctx = { sessionId: "ses_test", projectDir };
+
+    const badExt = await registry.execute(
+      {
+        id: "tc_ext",
+        name: "ffmpeg_compress_image",
+        args: { inputPath: "a.png", outputPath: "a_small.png" },
+      },
+      ctx,
+    );
+    expect(badExt.ok).toBe(false);
+    expect(badExt.error).toContain(".jpg");
+
+    const outside = await registry.execute(
+      {
+        id: "tc_outside",
+        name: "ffmpeg_compress_image",
+        args: { inputPath: "a.png", outputPath: "../escape.jpg" },
+      },
+      ctx,
+    );
+    expect(outside.ok).toBe(false);
   });
 });

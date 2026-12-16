@@ -1,17 +1,13 @@
-import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import { StringDecoder } from "node:string_decoder";
 import { assertPathWithinProject } from "../guardrails/path-guard.ts";
 import type { AgentTool } from "../tools.ts";
+import { runFfmpeg } from "./ffmpeg-runner.ts";
 
 export interface FfmpegRenderArgs extends Record<string, unknown> {
   args: string[];
   cwd?: string;
   timeoutMs?: number;
 }
-
-const DEFAULT_TIMEOUT_MS = 120_000;
-const MAX_OUTPUT_CHARS = 32_000;
 
 export const ffmpegRenderTool: AgentTool<FfmpegRenderArgs> = {
   name: "ffmpeg_render",
@@ -57,92 +53,11 @@ export const ffmpegRenderTool: AgentTool<FfmpegRenderArgs> = {
           action: "Render",
         })
       : projectDir;
-    const timeoutMs = Math.max(
-      1000,
-      Math.min(input.timeoutMs ?? DEFAULT_TIMEOUT_MS, 600_000),
-    );
-
-    return new Promise((resolvePromise, rejectPromise) => {
-      const child = spawn("ffmpeg", input.args, {
-        cwd,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-
-      const stdoutDecoder = new StringDecoder("utf8");
-      const stderrDecoder = new StringDecoder("utf8");
-
-      let stdout = "";
-      let stderr = "";
-      let timedOut = false;
-      let aborted = false;
-
-      const timer = setTimeout(() => {
-        timedOut = true;
-        child.kill("SIGTERM");
-      }, timeoutMs);
-
-      const onAbort = () => {
-        aborted = true;
-        child.kill("SIGTERM");
-      };
-      ctx.signal?.addEventListener("abort", onAbort, { once: true });
-
-      const pushStdout = (text: string) => {
-        if (!text) return;
-        if (stdout.length < MAX_OUTPUT_CHARS) {
-          stdout += text;
-        }
-        ctx.onOutput?.({ stream: "stdout", chunk: text });
-      };
-
-      const pushStderr = (text: string) => {
-        if (!text) return;
-        if (stderr.length < MAX_OUTPUT_CHARS) {
-          stderr += text;
-        }
-        ctx.onOutput?.({ stream: "stderr", chunk: text });
-      };
-
-      child.stdout.on("data", (chunk: Buffer) => {
-        pushStdout(stdoutDecoder.write(chunk));
-      });
-
-      child.stderr.on("data", (chunk: Buffer) => {
-        pushStderr(stderrDecoder.write(chunk));
-      });
-
-      child.on("error", (err) => {
-        clearTimeout(timer);
-        ctx.signal?.removeEventListener("abort", onAbort);
-        rejectPromise(
-          new Error(
-            `Failed to run ffmpeg (is ffmpeg installed?): ${err.message}`,
-          ),
-        );
-      });
-
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        ctx.signal?.removeEventListener("abort", onAbort);
-        pushStdout(stdoutDecoder.end());
-        pushStderr(stderrDecoder.end());
-        if (code !== 0) {
-          rejectPromise(
-            new Error(
-              `ffmpeg exited with code ${code}${timedOut ? " (timed out)" : ""}${aborted ? " (aborted)" : ""}: ${stderr.trim().slice(-2000)}`,
-            ),
-          );
-          return;
-        }
-
-        resolvePromise({
-          exitCode: code,
-          cwd,
-          args: input.args,
-          stdout: stdout.slice(0, MAX_OUTPUT_CHARS),
-          stderr: stderr.slice(0, MAX_OUTPUT_CHARS),
-        });
-      });
+    return runFfmpeg(input.args, {
+      cwd,
+      timeoutMs: input.timeoutMs,
+      signal: ctx.signal,
+      onOutput: ctx.onOutput,
     });
   },
 };

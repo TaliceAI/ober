@@ -6,6 +6,13 @@ const DEFAULT_VIDEO_POLL_INTERVAL_MS = 4_000;
 const DEFAULT_VIDEO_TIMEOUT_MS = 300_000;
 const MAX_VIDEO_TIMEOUT_MS = 900_000;
 
+/**
+ * Vercel AI Gateway /v4/ai/video-model/start rejects request bodies over 300KB.
+ * Keeping raw inline image bytes <= 180KB keeps base64 (~240KB) + JSON prompt
+ * safely under that limit.
+ */
+export const VERCEL_VIDEO_INLINE_IMAGE_MAX_BYTES = 180_000;
+
 export interface VercelGatewayEndpoints {
   v1BaseUrl: string;
   v4BaseUrl: string;
@@ -686,11 +693,34 @@ export async function generateVercelVideo(
   );
   const startTime = Date.now();
 
+  const isHeygen = modelId.toLowerCase().startsWith("heygen/");
+  let topLevelResolution = options.resolution?.trim() || undefined;
+  let heygenResolution: string | undefined;
+
+  if (isHeygen && topLevelResolution) {
+    const tier = topLevelResolution.toLowerCase();
+    if (
+      tier === "480p" ||
+      tier === "768p" ||
+      tier === "1080p" ||
+      tier === "2k"
+    ) {
+      heygenResolution = tier;
+      topLevelResolution = undefined;
+    } else if (tier === "720p") {
+      heygenResolution = "768p";
+      topLevelResolution = undefined;
+    }
+  }
+
   const startBody: Record<string, unknown> = {
     prompt: options.prompt,
     n: Math.max(1, Math.min(options.n ?? 1, 2)),
     ...(options.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
-    ...(options.resolution ? { resolution: options.resolution } : {}),
+    ...(topLevelResolution ? { resolution: topLevelResolution } : {}),
+    ...(heygenResolution
+      ? { providerOptions: { heygen: { resolution: heygenResolution } } }
+      : {}),
     ...(options.duration !== undefined ? { duration: options.duration } : {}),
     ...(options.fps !== undefined ? { fps: options.fps } : {}),
     ...(options.seed !== undefined ? { seed: options.seed } : {}),

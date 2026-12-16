@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { AgentLoop } from "./loop.ts";
-import { createDefaultToolRegistry } from "./tools/index.ts";
+import { createCoreToolRegistry } from "./tools/index.ts";
 import type { ModelProvider, ModelResponse } from "./types.ts";
 
 const tempDirs: string[] = [];
@@ -96,7 +96,7 @@ describe("SessionLogger integration in AgentLoop", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
     });
 
     expect(loop.logger).toBeDefined();

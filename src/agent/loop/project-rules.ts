@@ -10,6 +10,7 @@ import {
   type PlanWorkflowController,
   type PlanWriteInspection,
 } from "../plan/index.ts";
+import type { ToolRegistry } from "../tools.ts";
 import type { ToolCall } from "../types.ts";
 import { errorMessage } from "../util.ts";
 
@@ -51,36 +52,35 @@ async function asDecision(
 
 const ALLOWED: GuardrailDecision = { allowed: true };
 
-/** Tools that write files, and the argument holding the destination path. */
-const WRITE_PATH_ARGS: Record<string, string> = {
-  write_file: "path",
-  generate_media: "outputPath",
-  ffmpeg_compress_image: "outputPath",
-};
-
 /** Registers the project-scoped tool rules enforced by every AgentLoop. */
 export function registerProjectRules(
   guardrails: Guardrails,
   deps: {
     projectDir: string;
+    tools: ToolRegistry;
     planWorkflow: PlanWorkflowController;
     inspectPlanWrite: PlanWriteInspector;
   },
 ): void {
-  const { projectDir, planWorkflow } = deps;
+  const { projectDir, tools, planWorkflow } = deps;
 
   guardrails.addToolRule({
     name: "project-write-boundary",
-    check: (call) => {
-      const pathArg = WRITE_PATH_ARGS[call.name];
-      const targetPath = pathArg ? call.args[pathArg] : undefined;
-      if (typeof targetPath !== "string" || !targetPath) return ALLOWED;
-      return asDecision(() =>
-        assertPathWithinProject(projectDir, targetPath, {
-          allowRoot: false,
-          action: "Write",
-        }),
-      );
+    check: async (call) => {
+      const writePathArgs = tools.get(call.name)?.writePathArgs;
+      if (!writePathArgs || writePathArgs.length === 0) return ALLOWED;
+      for (const pathArg of writePathArgs) {
+        const targetPath = call.args[pathArg];
+        if (typeof targetPath !== "string" || !targetPath) continue;
+        const decision = await asDecision(() =>
+          assertPathWithinProject(projectDir, targetPath, {
+            allowRoot: false,
+            action: "Write",
+          }),
+        );
+        if (!decision.allowed) return decision;
+      }
+      return ALLOWED;
     },
   });
 
@@ -107,6 +107,7 @@ export function registerProjectRules(
       return planWorkflow.checkToolExecution({
         toolName: call.name,
         isPlanTarget: plan.isPlan,
+        sideEffects: tools.sideEffectsOf(call.name),
       });
     },
   });

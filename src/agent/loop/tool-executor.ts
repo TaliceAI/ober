@@ -9,6 +9,7 @@ import {
 } from "../plan/index.ts";
 import type {
   MediaRuntimeAccess,
+  PluginRuntimeAccess,
   ToolContext,
   ToolRegistry,
 } from "../tools.ts";
@@ -35,6 +36,7 @@ export interface ToolExecutorDeps {
   maxToolResultChars: () => number;
   askQuestion: (step: number) => AskQuestionHandler | undefined;
   mediaRuntime: () => MediaRuntimeAccess | undefined;
+  pluginRuntime: () => PluginRuntimeAccess | undefined;
 }
 
 const DUPLICATE_READ_NOTE =
@@ -194,6 +196,7 @@ export class ToolExecutor {
       signal,
       askQuestion: this.deps.askQuestion(step),
       mediaRuntime: this.deps.mediaRuntime(),
+      pluginRuntime: this.deps.pluginRuntime(),
       planControl: this.deps.planWorkflow,
       onOutput: ({ stream, chunk }) => {
         if (!chunk) return;

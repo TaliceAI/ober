@@ -67,6 +67,26 @@ export interface PlanToolAccess {
   markChangesRequested(): unknown;
 }
 
+/** Agent-discoverable description of an enabled plugin and its active tools. */
+export interface EnabledPluginContext {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  instructions?: string;
+  tools: Array<{
+    name: string;
+    description: string;
+  }>;
+}
+
+/** Generic plugin runtime contract consumed by AgentLoop and built-in tools. */
+export interface PluginRuntimeAccess {
+  getEnabledPlugins(): EnabledPluginContext[];
+  syncToolRegistry(registry: ToolRegistry): void;
+  onChange?(listener: () => void): () => void;
+}
+
 /**
  * How a tool affects project state:
  * - `none`: read-only; repeated identical calls are flagged as duplicates.
@@ -82,6 +102,7 @@ export interface ToolContext {
   askQuestion?: AskQuestionHandler;
   onOutput?: ToolOutputHandler;
   mediaRuntime?: MediaRuntimeAccess;
+  pluginRuntime?: PluginRuntimeAccess;
   planControl?: PlanToolAccess;
 }
 
@@ -93,6 +114,12 @@ export interface AgentTool<
   category: ToolCategory;
   /** Defaults to `mutating` when omitted. */
   sideEffects?: ToolSideEffects;
+  /** Plugin ID when this tool is supplied by a plugin (undefined for core tools). */
+  pluginId?: string;
+  /** Argument names holding destination write paths enforced within projectDir. */
+  writePathArgs?: readonly string[];
+  /** Optional concise formatter for TUI tool execution headers. */
+  formatSummary?: (args: Record<string, unknown>) => string;
   parameters?: Record<string, unknown>;
   execute: (args: TArgs, ctx: ToolContext) => Promise<unknown>;
 }
@@ -112,6 +139,17 @@ export class ToolRegistry {
 
   unregister(name: string): boolean {
     return this.tools.delete(name);
+  }
+
+  unregisterByPlugin(pluginId: string): number {
+    let removed = 0;
+    for (const [name, tool] of this.tools.entries()) {
+      if (tool.pluginId === pluginId) {
+        this.tools.delete(name);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   get(name: string): AgentTool | undefined {

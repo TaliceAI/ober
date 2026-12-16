@@ -14,7 +14,11 @@ import {
   readExistingPlanContent,
 } from "./plan/index.ts";
 import { DEFAULT_SYSTEM_PROMPT } from "./prompts/index.ts";
-import { ToolRegistry, type MediaRuntimeAccess } from "./tools.ts";
+import {
+  ToolRegistry,
+  type MediaRuntimeAccess,
+  type PluginRuntimeAccess,
+} from "./tools.ts";
 import type {
   AgentEvent,
   AskQuestionHandler,
@@ -50,6 +54,7 @@ export interface AgentLoopConfig {
   logDir?: string;
   askQuestion?: AskQuestionHandler;
   mediaRuntime?: MediaRuntimeAccess;
+  pluginRuntime?: PluginRuntimeAccess;
   maxToolResultChars?: number;
   contextPolicy?: ContextPolicy;
   /**
@@ -86,6 +91,8 @@ export class AgentLoop {
   private readonly toolExecutor: ToolExecutor;
   private askQuestionHandler?: AskQuestionHandler;
   private mediaRuntime?: MediaRuntimeAccess;
+  private pluginRuntime?: PluginRuntimeAccess;
+  private unsubscribePlugins?: () => void;
   private spentUsd = 0;
 
   constructor(config: AgentLoopConfig) {
@@ -133,6 +140,7 @@ export class AgentLoop {
     const inspectPlanWrite = createPlanWriteInspector(this.projectDir);
     registerProjectRules(this.guardrails, {
       projectDir: this.projectDir,
+      tools: this.tools,
       planWorkflow: this.planWorkflow,
       inspectPlanWrite,
     });
@@ -163,7 +171,12 @@ export class AgentLoop {
       maxToolResultChars: () => this.maxToolResultChars,
       askQuestion: (step) => this.createToolAskQuestionHandler(step),
       mediaRuntime: () => this.mediaRuntime,
+      pluginRuntime: () => this.pluginRuntime,
     });
+
+    if (config.pluginRuntime) {
+      this.setPluginRuntime(config.pluginRuntime);
+    }
 
     this.logger?.info("session:start", {
       sessionId: this.memory.sessionId,
@@ -172,6 +185,9 @@ export class AgentLoop {
       contextWindow: budget.contextWindow,
       maxInputTokens: budget.maxInputTokens,
       tools: this.tools.list().map((tool) => tool.name),
+      plugins: this.pluginRuntime
+        ?.getEnabledPlugins()
+        .map((plugin) => plugin.id),
     });
   }
 
@@ -209,6 +225,8 @@ export class AgentLoop {
   }
 
   close(reason?: string): void {
+    this.unsubscribePlugins?.();
+    this.unsubscribePlugins = undefined;
     this.logger?.close(reason);
   }
 
@@ -218,6 +236,25 @@ export class AgentLoop {
 
   setMediaRuntime(runtime?: MediaRuntimeAccess): void {
     this.mediaRuntime = runtime;
+  }
+
+  setPluginRuntime(runtime?: PluginRuntimeAccess): void {
+    this.unsubscribePlugins?.();
+    this.unsubscribePlugins = undefined;
+    this.pluginRuntime = runtime;
+    if (!runtime) return;
+
+    runtime.syncToolRegistry(this.tools);
+    this.unsubscribePlugins = runtime.onChange?.(() => {
+      runtime.syncToolRegistry(this.tools);
+      this.logger?.info("plugins:changed", {
+        plugins: runtime.getEnabledPlugins().map((plugin) => ({
+          id: plugin.id,
+          tools: plugin.tools.map((tool) => tool.name),
+        })),
+        tools: this.tools.list().map((tool) => tool.name),
+      });
+    });
   }
 
   async runTurn(
@@ -334,7 +371,29 @@ export class AgentLoop {
     const modelsSection = await this.describeConfiguredModels();
     if (modelsSection) sections.push(modelsSection);
 
+    const pluginsSection = this.describeEnabledPlugins();
+    if (pluginsSection) sections.push(pluginsSection);
+
     return sections.join("\n\n");
+  }
+
+  private describeEnabledPlugins(): string | undefined {
+    if (!this.pluginRuntime) return undefined;
+    const enabled = this.pluginRuntime.getEnabledPlugins();
+    if (enabled.length === 0) return undefined;
+
+    const lines = enabled.map((plugin) => {
+      const toolNames =
+        plugin.tools.length > 0
+          ? plugin.tools.map((tool) => tool.name).join(", ")
+          : "none selected";
+      const guidance = plugin.instructions
+        ? `\n  Guidance: ${plugin.instructions}`
+        : "";
+      return `- ${plugin.name} (id: ${plugin.id}, v${plugin.version}): ${plugin.description}\n  Tools: ${toolNames}${guidance}`;
+    });
+
+    return `Enabled plugins:\n${lines.join("\n")}`;
   }
 
   private async describeConfiguredModels(): Promise<string | undefined> {

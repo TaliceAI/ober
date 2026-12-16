@@ -1,3 +1,4 @@
+import type { ToolSideEffects } from "../tools.ts";
 import type { PlanApprovalStatus } from "../types.ts";
 import { isBareContinuationPrompt } from "../util.ts";
 import type { PlanLockValidationResult } from "./checklist.ts";
@@ -9,19 +10,20 @@ export interface PlanWorkflowOptions {
   onChange?: (status: PlanApprovalStatus) => void;
 }
 
-/** Tools that create or modify assets and therefore need an approved plan. */
-const EXECUTION_TOOLS = new Set([
-  "generate_media",
-  "ffmpeg_render",
-  "ffmpeg_compress_image",
-  "run_command",
+/** Built-in non-mutating tools used as fallback when sideEffects is omitted. */
+const CORE_NON_MUTATING_TOOLS = new Set([
+  "read_file",
+  "list_files",
+  "get_configured_models",
+  "ask_question",
+  "request_plan_approval",
 ]);
 
 const BLOCKED_EXECUTION_REASONS: Record<
   Exclude<PlanApprovalStatus, "approved">,
   string
 > = {
-  none: "No approved PLAN.md exists yet. First write PLAN.md with the task checklist, then call request_plan_approval so the user can approve it before generating assets, writing files, or running commands. Use list_files, read_file, probe_media, and get_configured_models to inspect the project meanwhile.",
+  none: "No approved PLAN.md exists yet. First write PLAN.md with the task checklist, then call request_plan_approval so the user can approve it before generating assets, writing files, or running commands. Use read-only inspection tools (such as list_files, read_file, and get_configured_models) to inspect the project meanwhile.",
   pending_approval:
     "PLAN.md is awaiting user approval. Call request_plan_approval to let the user approve (or revise) PLAN.md before generating assets, writing files, or running commands.",
   revision_pending:
@@ -121,6 +123,7 @@ export class PlanWorkflowController {
   checkToolExecution(options: {
     toolName: string;
     isPlanTarget?: boolean;
+    sideEffects?: ToolSideEffects;
   }): PlanLockValidationResult {
     if (!this.requiresApproval || this._status === "approved") {
       return { allowed: true };
@@ -138,9 +141,14 @@ export class PlanWorkflowController {
       };
     }
 
+    if (options.toolName === "write_file" && options.isPlanTarget) {
+      return { allowed: true };
+    }
+
     const isExecution =
-      EXECUTION_TOOLS.has(options.toolName) ||
-      (options.toolName === "write_file" && !options.isPlanTarget);
+      options.sideEffects !== undefined
+        ? options.sideEffects === "mutating"
+        : !CORE_NON_MUTATING_TOOLS.has(options.toolName);
     if (!isExecution) {
       return { allowed: true };
     }

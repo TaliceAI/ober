@@ -15,6 +15,7 @@ export const writeFileTool: AgentTool<WriteFileArgs> = {
   description:
     "Create, overwrite, or append UTF-8 text to a file inside the project directory (useful for scripts, storyboards, subtitles, or shot lists). Writing outside the project directory is forbidden.",
   category: "filesystem",
+  writePathArgs: ["path"],
   parameters: {
     type: "object",
     properties: {

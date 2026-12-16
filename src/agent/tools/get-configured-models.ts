@@ -94,9 +94,16 @@ function isMediaModelReady(
 export const getConfiguredModelsTool: AgentTool<GetConfiguredModelsArgs> = {
   name: "get_configured_models",
   description:
-    "Return configured harness LLM, gateway readiness (Vercel/Ollama/Ping), and user-configured media models (video, image, audio, transcription).",
+    "Return configured harness LLM, gateway readiness (Vercel/Ollama/Ping), user-configured media models (video, image, audio, transcription), and enabled local plugins.",
   category: "system",
   sideEffects: "none",
+  formatSummary(args) {
+    const category =
+      typeof args.category === "string" && args.category
+        ? ` (${args.category})`
+        : "";
+    return `Inspecting configured models${category}`;
+  },
   parameters: {
     type: "object",
     properties: {
@@ -139,6 +146,15 @@ export const getConfiguredModelsTool: AgentTool<GetConfiguredModelsArgs> = {
       byCategory[model.category].push(model);
     }
 
+    const enabledPlugins =
+      ctx.pluginRuntime?.getEnabledPlugins().map((plugin) => ({
+        id: plugin.id,
+        name: plugin.name,
+        version: plugin.version,
+        description: plugin.description,
+        tools: plugin.tools.map((tool) => tool.name),
+      })) ?? [];
+
     return {
       harnessModel: snapshot.harnessModel,
       gateways: {
@@ -161,8 +177,8 @@ export const getConfiguredModelsTool: AgentTool<GetConfiguredModelsArgs> = {
         canTranscribeAudio: allAnnotated.some(
           (model) => model.category === "transcription" && model.ready,
         ),
-        canRenderFfmpeg: true,
       },
+      enabledPlugins,
     };
   },
 };

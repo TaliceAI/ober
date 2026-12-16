@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentLoop } from "../loop.ts";
 import {
-  createDefaultToolRegistry,
+  createCoreToolRegistry,
   requestPlanApprovalTool,
 } from "../tools/index.ts";
 import type { AgentEvent, ModelProvider, ModelResponse } from "../types.ts";
@@ -172,7 +172,7 @@ describe("PLAN.md immutability guardrail in AgentLoop", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -507,7 +507,7 @@ describe("Interactive plan approval gate & user-requested plan revisions", () =>
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
       askQuestion: async (req) => {
         const next = approvalAnswers[approvalIdx++] ?? {
@@ -595,16 +595,23 @@ describe("PlanWorkflowController execution gate", () => {
         "generate_media",
         "ffmpeg_render",
       ]) {
-        expect(workflow.checkToolExecution({ toolName }).allowed).toBe(false);
+        expect(
+          workflow.checkToolExecution({ toolName, sideEffects: "mutating" })
+            .allowed,
+        ).toBe(false);
       }
       expect(
         workflow.checkToolExecution({
           toolName: "write_file",
           isPlanTarget: true,
+          sideEffects: "mutating",
         }).allowed,
       ).toBe(true);
       for (const toolName of ["read_file", "list_files", "probe_media"]) {
-        expect(workflow.checkToolExecution({ toolName }).allowed).toBe(true);
+        expect(
+          workflow.checkToolExecution({ toolName, sideEffects: "none" })
+            .allowed,
+        ).toBe(true);
       }
     }
   });

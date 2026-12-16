@@ -9,7 +9,7 @@ import type {
   ModelResponse,
   QuestionRequest,
 } from "../types.ts";
-import { createDefaultToolRegistry } from "./index.ts";
+import { createCoreToolRegistry } from "./index.ts";
 
 const tempDirs: string[] = [];
 
@@ -28,14 +28,14 @@ afterEach(async () => {
 
 describe("ask_question tool", () => {
   it("is registered in default tool registry", () => {
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     expect(registry.has("ask_question")).toBe(true);
     const tool = registry.get("ask_question");
     expect(tool?.category).toBe("interaction");
   });
 
   it("handles select questions with string and object options", async () => {
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     let capturedRequest: QuestionRequest | null = null;
 
     const result = await registry.execute(
@@ -92,7 +92,7 @@ describe("ask_question tool", () => {
   });
 
   it("handles open text questions", async () => {
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     let capturedRequest: QuestionRequest | null = null;
 
     const result = await registry.execute(
@@ -129,7 +129,7 @@ describe("ask_question tool", () => {
   });
 
   it("returns clean errors when handler is missing or select has no options", async () => {
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
 
     const noHandlerRes = await registry.execute(
       {
@@ -202,7 +202,7 @@ describe("ask_question tool", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       askQuestion: async (request) => ({
         questionId: request.id,
         type: request.type,

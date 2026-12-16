@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertSafeCommandExecution } from "./command-guard.ts";
 import { AgentLoop } from "../loop.ts";
-import { createDefaultToolRegistry } from "../tools/index.ts";
+import { createCoreToolRegistry } from "../tools/index.ts";
 import type { AgentEvent, ModelProvider, ModelResponse } from "../types.ts";
 
 const tempDirs: string[] = [];
@@ -285,7 +285,7 @@ describe("command-guard rm boundary", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
     });
     loop.onEvent((event) => events.push(event));
 

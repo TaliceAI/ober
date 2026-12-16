@@ -4,7 +4,7 @@ import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentLoop } from "./loop.ts";
-import { createDefaultToolRegistry, defaultTools } from "./tools/index.ts";
+import { coreTools, createCoreToolRegistry } from "./tools/index.ts";
 import type {
   AgentEvent,
   AgentMessage,
@@ -27,31 +27,32 @@ afterEach(async () => {
   }
 });
 
-describe("default tool registry", () => {
-  it("registers all default tools with model descriptors", () => {
-    const registry = createDefaultToolRegistry();
+describe("core tool registry", () => {
+  it("registers all core harness tools with model descriptors (no hardcoded plugin tools)", () => {
+    const registry = createCoreToolRegistry();
     const names = registry.list().map((tool) => tool.name);
 
-    expect(names).toEqual(defaultTools.map((tool) => tool.name));
+    expect(names).toEqual(coreTools.map((tool) => tool.name));
     expect(names).toContain("list_files");
     expect(names).toContain("read_file");
     expect(names).toContain("write_file");
     expect(names).toContain("run_command");
-    expect(names).toContain("probe_media");
-    expect(names).toContain("ffmpeg_render");
-    expect(names).toContain("ffmpeg_compress_image");
     expect(names).toContain("ask_question");
     expect(names).toContain("get_configured_models");
     expect(names).toContain("generate_media");
     expect(names).toContain("request_plan_approval");
     expect(names).toContain("update_plan_tasks");
+    // FFmpeg tools belong to the FFmpeg plugin, not core tools
+    expect(names).not.toContain("probe_media");
+    expect(names).not.toContain("ffmpeg_render");
+    expect(names).not.toContain("ffmpeg_compress_image");
 
     const descriptors = registry.toModelDescriptors();
-    expect(descriptors).toHaveLength(defaultTools.length);
+    expect(descriptors).toHaveLength(coreTools.length);
   });
 
   it("writes, lists, and reads files inside projectDir using filesystem tools", async () => {
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     const projectDir = await createTempDir();
     const ctx = { sessionId: "ses_test", projectDir };
 
@@ -111,7 +112,7 @@ describe("default tool registry", () => {
   });
 
   it("forbids writing files outside projectDir (traversal, absolute, prefix collision, symlinks)", async () => {
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     const projectDir = await createTempDir("talice-gaffer-proj-");
     const outsideDir = await createTempDir("talice-gaffer-outside-");
     const siblingPrefixDir = `${projectDir}-sibling`;
@@ -189,7 +190,7 @@ describe("default tool registry", () => {
   });
 
   it("executes shell commands with run_command", async () => {
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     const res = await registry.execute(
       {
         id: "tc_4",
@@ -206,7 +207,7 @@ describe("default tool registry", () => {
   });
 
   it("streams stdout and stderr incrementally while run_command is executing", async () => {
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     const streamed: Array<{
       stream: "stdout" | "stderr";
       chunk: string;
@@ -310,7 +311,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
     });
 
     const result = await loop.runTurn("Create and verify a storyboard file.");
@@ -401,7 +402,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
     });
     loop.onEvent((event) => events.push(event));
 
@@ -451,7 +452,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -534,7 +535,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -564,7 +565,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -611,7 +612,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
       maxToolResultChars: 1000,
     });
@@ -699,7 +700,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
       requirePlanApproval: false,
       askQuestion: async (req) => ({
@@ -777,7 +778,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
       maxToolResultChars: 2_000,
     });
@@ -864,7 +865,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -920,7 +921,7 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -981,7 +982,7 @@ describe("AgentLoop message identity", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       logger: false,
     });
     const emittedIds: string[] = [];

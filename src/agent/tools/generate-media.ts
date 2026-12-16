@@ -88,7 +88,7 @@ function selectConfiguredMediaModel(
   const firstMatch = matchingCategory[0];
   if (!firstMatch) {
     throw new Error(
-      `No "${kind}" media model is configured. Call get_configured_models to inspect available models, ask the user to add one in Model (m), or use an alternative pipeline like ffmpeg_render.`,
+      `No "${kind}" media model is configured. Call get_configured_models to inspect available models, ask the user to add one in Model (m), or use an enabled local media plugin.`,
     );
   }
   return firstMatch;
@@ -116,13 +116,13 @@ async function resolveInputMediaFile(
   const bytes = await readFile(resolvedPath);
   const mediaType = inferMimeTypeFromPath(resolvedPath, fallbackMime);
 
-  // Local preprocessing is not this tool's job: point the agent at the
-  // ffmpeg tool instead of silently transcoding.
+  // Local preprocessing is not this tool's job: refuse oversized inline inputs
+  // so the agent uses an enabled local image-compression tool explicitly.
   if (options?.maxRawBytes && bytes.byteLength > options.maxRawBytes) {
     const parsed = parse(trimmed);
     const suggestion = join(parsed.dir, `${parsed.name}_small.jpg`);
     throw new Error(
-      `Input image "${trimmed}" is ${bytes.byteLength} bytes, over the ${options.maxRawBytes}-byte limit for inline video images (Vercel AI Gateway rejects video requests over 300KB). Call ffmpeg_compress_image with inputPath "${trimmed}" and outputPath "${suggestion}", then pass that file as inputImage (or pass an https:// URL).`,
+      `Input image "${trimmed}" is ${bytes.byteLength} bytes, over the ${options.maxRawBytes}-byte limit for inline video images (Vercel AI Gateway rejects video requests over 300KB). Compress or downscale "${trimmed}" to <= ${options.maxRawBytes} bytes (e.g. "${suggestion}") using an enabled local image-compression tool, then pass that file as inputImage (or pass an https:// URL).`,
     );
   }
 
@@ -150,8 +150,19 @@ function buildIndexedOutputPath(
 export const generateMediaTool: AgentTool<GenerateMediaArgs> = {
   name: "generate_media",
   description:
-    "AI inference only: generate image, video, or speech audio assets, or transcribe audio, using configured Vercel AI Gateway media models, saving outputs inside the project directory. For local processing (resize, compress, trim, concat) use ffmpeg_compress_image or ffmpeg_render.",
+    "AI inference only: generate image, video, or speech audio assets, or transcribe audio, using configured Vercel AI Gateway media models, saving outputs inside the project directory. For local processing (resize, compress, trim, concat) use enabled local plugins.",
   category: "media",
+  writePathArgs: ["outputPath"],
+  formatSummary(args) {
+    const kind = typeof args.kind === "string" ? args.kind : "media";
+    const model =
+      typeof args.model === "string" && args.model ? ` ${args.model}` : "";
+    const out =
+      typeof args.outputPath === "string" && args.outputPath
+        ? ` -> ${args.outputPath}`
+        : "";
+    return `Generating [${kind}]${model}${out}`;
+  },
   parameters: {
     type: "object",
     properties: {
@@ -190,7 +201,7 @@ export const generateMediaTool: AgentTool<GenerateMediaArgs> = {
       duration: {
         type: "number",
         description:
-          "Video duration in seconds (many video models like HeyGen require >= 5s; trim shorter clips with ffmpeg_render).",
+          "Video duration in seconds (many video models like HeyGen require >= 5s; trim shorter clips locally with an enabled media plugin).",
       },
       fps: {
         type: "number",
@@ -210,7 +221,7 @@ export const generateMediaTool: AgentTool<GenerateMediaArgs> = {
       },
       inputImage: {
         type: "string",
-        description: `Local project image path or https:// URL for i2v/editing. For video, local images must be <= ${VERCEL_VIDEO_INLINE_IMAGE_MAX_BYTES} bytes; shrink larger ones with ffmpeg_compress_image first.`,
+        description: `Local project image path or https:// URL for i2v/editing. For video, local images must be <= ${VERCEL_VIDEO_INLINE_IMAGE_MAX_BYTES} bytes; compress larger images first with an enabled local image-compression tool.`,
       },
       inputImages: {
         type: "array",

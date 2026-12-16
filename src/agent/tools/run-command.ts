@@ -18,6 +18,14 @@ export const runCommandTool: AgentTool<RunCommandArgs> = {
   description:
     "Execute a shell command and return its exit code, stdout, and stderr.",
   category: "system",
+  formatSummary(args) {
+    if (typeof args.command === "string") {
+      const cwd =
+        typeof args.cwd === "string" && args.cwd ? `  (cwd: ${args.cwd})` : "";
+      return `$ ${args.command}${cwd}`;
+    }
+    return "$ sh";
+  },
   parameters: {
     type: "object",
     properties: {

@@ -5,10 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearVercelCatalogCache } from "../../models/vercel.ts";
 import { resolveVercelGatewayEndpoints } from "../../models/vercel-media.ts";
+import {
+  createDefaultPluginManager,
+  createDefaultToolRegistryWithPlugins,
+} from "../../plugins/index.ts";
 import { AgentLoop } from "../loop.ts";
 import type { MediaRuntimeAccess } from "../tools.ts";
 import type { AgentEvent, ModelProvider, ModelResponse } from "../types.ts";
-import { createDefaultToolRegistry } from "./index.ts";
+import { createCoreToolRegistry } from "./index.ts";
 
 const originalFetch = globalThis.fetch;
 const tempDirs: string[] = [];
@@ -133,14 +137,19 @@ describe("resolveVercelGatewayEndpoints", () => {
 
 describe("get_configured_models tool", () => {
   it("returns configured harness model, media models grouped by category, readiness flags, and no secrets", async () => {
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
+    const pluginManager = createDefaultPluginManager({ inMemory: true });
     const mediaRuntime = createMockMediaRuntime({
       apiKey: "vck_super_secret_should_never_appear",
     });
 
     const res = await registry.execute(
       { id: "tc_models", name: "get_configured_models", args: {} },
-      { sessionId: "ses_test", mediaRuntime },
+      {
+        sessionId: "ses_test",
+        mediaRuntime,
+        pluginRuntime: pluginManager.getPluginRuntimeAccess(),
+      },
     );
 
     expect(res.ok).toBe(true);
@@ -157,8 +166,8 @@ describe("get_configured_models tool", () => {
         canGenerateImage: boolean;
         canGenerateAudio: boolean;
         canTranscribeAudio: boolean;
-        canRenderFfmpeg: boolean;
       };
+      enabledPlugins: Array<{ id: string; name: string; tools: string[] }>;
     };
 
     expect(output.harnessModel).toEqual({
@@ -177,8 +186,14 @@ describe("get_configured_models tool", () => {
       canGenerateImage: true,
       canGenerateAudio: true,
       canTranscribeAudio: true,
-      canRenderFfmpeg: true,
     });
+    expect(output.enabledPlugins).toHaveLength(1);
+    expect(output.enabledPlugins[0]?.id).toBe("ffmpeg");
+    expect(output.enabledPlugins[0]?.tools).toEqual([
+      "ffmpeg_render",
+      "ffmpeg_compress_image",
+      "probe_media",
+    ]);
 
     // Category filtering
     const videoOnly = await registry.execute(
@@ -202,7 +217,7 @@ describe("get_configured_models tool", () => {
 describe("generate_media tool", () => {
   it("generates images with multimodal language-image models via /v1/chat/completions", async () => {
     const projectDir = await createTempDir();
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     const mediaRuntime = createMockMediaRuntime({ apiKey: "vck_test_123" });
     const pngBytes = Buffer.from([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01,
@@ -276,7 +291,7 @@ describe("generate_media tool", () => {
 
   it("generates multiple images with dedicated image models via /v4/ai/image-model", async () => {
     const projectDir = await createTempDir();
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     const mediaRuntime = createMockMediaRuntime({ apiKey: "vck_test_123" });
     const img1 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01]);
     const img2 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x02]);
@@ -353,7 +368,7 @@ describe("generate_media tool", () => {
 
   it("generates video via /v4/ai/video-model/start + /status polling and downloads signed URL without auth header", async () => {
     const projectDir = await createTempDir();
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     const mediaRuntime = createMockMediaRuntime({ apiKey: "vck_test_123" });
     const fakeMp4 = Buffer.from("000000206674797069736f6d", "hex");
 
@@ -447,7 +462,7 @@ describe("generate_media tool", () => {
 
   it("generates speech audio and transcribes project audio files via v4 gateway endpoints", async () => {
     const projectDir = await createTempDir();
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     const mediaRuntime = createMockMediaRuntime({ apiKey: "vck_test_123" });
     const fakeAudio = Buffer.from("ID3-fake-mp3-payload");
 
@@ -530,7 +545,7 @@ describe("generate_media tool", () => {
   it("blocks unconfigured models, missing API keys, and writes outside projectDir", async () => {
     const projectDir = await createTempDir("talice-gaffer-proj-");
     const outsideDir = await createTempDir("talice-gaffer-outside-");
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
 
     const unconfiguredModelRes = await registry.execute(
       {
@@ -606,7 +621,7 @@ describe("generate_media tool", () => {
     const loop = new AgentLoop({
       provider,
       projectDir,
-      tools: createDefaultToolRegistry(),
+      tools: createCoreToolRegistry(),
       mediaRuntime: createMockMediaRuntime({ apiKey: "vck_test_123" }),
       logger: false,
     });
@@ -635,7 +650,7 @@ describe("generate_media tool", () => {
 
   it("maps HeyGen resolution shorthand into providerOptions.heygen.resolution instead of top-level resolution", async () => {
     const projectDir = await createTempDir();
-    const registry = createDefaultToolRegistry();
+    const registry = createCoreToolRegistry();
     const mediaRuntime = createMockMediaRuntime({ apiKey: "vck_test_123" });
     const fakeMp4 = Buffer.from("000000206674797069736f6d", "hex");
 
@@ -695,9 +710,9 @@ describe("generate_media tool", () => {
     });
   });
 
-  it("rejects oversized local video inputImage without ffmpeg, and accepts it after ffmpeg_compress_image", async () => {
+  it("rejects oversized local video inputImage without silent transcoding, and accepts it after FFmpeg plugin ffmpeg_compress_image", async () => {
     const projectDir = await createTempDir();
-    const registry = createDefaultToolRegistry();
+    const registry = createDefaultToolRegistryWithPlugins();
     const mediaRuntime = createMockMediaRuntime({ apiKey: "vck_test_123" });
     const fakeMp4 = Buffer.from("000000206674797069736f6d", "hex");
 
@@ -771,7 +786,7 @@ describe("generate_media tool", () => {
     };
     const ctx = { sessionId: "ses_test", projectDir, mediaRuntime };
 
-    // 1) generate_media does no local transcoding: it refuses and points to the ffmpeg tool
+    // 1) generate_media does no local transcoding: it refuses with a generic compression hint
     const rejected = await registry.execute(
       {
         id: "tc_big_i2v",
@@ -781,7 +796,7 @@ describe("generate_media tool", () => {
       ctx,
     );
     expect(rejected.ok).toBe(false);
-    expect(rejected.error).toContain("ffmpeg_compress_image");
+    expect(rejected.error).toContain("image-compression");
     expect(rejected.error).toContain("big_kf_small.jpg");
     expect(startCalls).toBe(0);
 
@@ -820,9 +835,9 @@ describe("generate_media tool", () => {
     expect(sentBytes).toBe(out.bytes);
   });
 
-  it("ffmpeg_compress_image validates its paths", async () => {
+  it("ffmpeg_compress_image plugin tool validates its paths", async () => {
     const projectDir = await createTempDir();
-    const registry = createDefaultToolRegistry();
+    const registry = createDefaultToolRegistryWithPlugins();
     const ctx = { sessionId: "ses_test", projectDir };
 
     const badExt = await registry.execute(

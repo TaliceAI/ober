@@ -315,6 +315,10 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
           setStatus("WAITING FOR INPUT", theme.accentSecondary);
           break;
         }
+        if (event.call.name === "request_plan_approval") {
+          setStatus("WAITING FOR PLAN APPROVAL", theme.warning);
+          break;
+        }
         setStatus(`TOOL: ${event.call.name}`, theme.accentSecondary);
         const existing = activeToolWidgets.get(event.call.id);
         existing?.stop();
@@ -331,7 +335,11 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       case "tool:end": {
         void planPanel?.refresh();
         void projectFilesPanel?.refresh();
-        if (event.result.name === "ask_question" && event.result.ok) {
+        if (
+          (event.result.name === "ask_question" ||
+            event.result.name === "request_plan_approval") &&
+          event.result.ok
+        ) {
           break;
         }
         const toolWidget = activeToolWidgets.get(event.result.toolCallId);
@@ -348,6 +356,10 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         }
         break;
       }
+      case "plan:state":
+        planPanel?.setApprovalStatus(event.status);
+        void planPanel?.refresh();
+        break;
       case "guardrail:blocked":
         clearLoading();
         stopActiveToolWidgets();
@@ -664,6 +676,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
 
     clearLoading();
     activeStreamText = null;
+    await planPanel?.refresh();
     setStatus("WAITING FOR INPUT", theme.accentSecondary);
 
     const widget = createQuestionWidget(renderer, request, signal);

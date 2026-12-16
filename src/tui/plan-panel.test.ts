@@ -135,6 +135,18 @@ describe("PlanPanel live TUI component", () => {
       expect(planFrame).toContain("• Keep it short");
       expect(planFrame).toContain("[ ] Render final video");
 
+      // Show approval state indicator in PlanPanel title
+      panel.setApprovalStatus("pending_approval");
+      await setup.renderOnce();
+      expect(setup.captureCharFrame()).toContain(
+        "Plan (1/2) · Awaiting Approval",
+      );
+
+      panel.setApprovalStatus("approved");
+      await setup.renderOnce();
+      expect(setup.captureCharFrame()).toContain("Plan (1/2)");
+      expect(setup.captureCharFrame()).not.toContain("Awaiting Approval");
+
       // Tick the remaining checkbox and verify live update
       await writeFile(
         planPath,

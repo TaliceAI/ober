@@ -12,6 +12,7 @@ import {
   type RenderContext,
 } from "@opentui/core";
 import { PLAN_FILENAME } from "./plan-panel.ts";
+import { openWithSystem, type SystemOpenResult } from "./system-open.ts";
 import { theme } from "./theme.ts";
 
 export const EMPTY_PROJECT_FILES_MESSAGE = "No project files yet";
@@ -41,6 +42,7 @@ const DEFAULT_MAX_DEPTH = 4;
 const DEFAULT_MAX_ENTRIES = 150;
 const DEFAULT_POLL_INTERVAL_MS = 1500;
 const DEFAULT_DEBOUNCE_MS = 100;
+const FEEDBACK_CLEAR_MS = 4_000;
 
 export interface ProjectFileEntry {
   relPath: string;
@@ -167,6 +169,11 @@ export interface ProjectFilesPanelOptions {
   maxEntries?: number;
   pollIntervalMs?: number;
   debounceMs?: number;
+  /** Opens a clicked entry; defaults to the OS file explorer / viewer. */
+  openPath?: (
+    absPath: string,
+    isDirectory: boolean,
+  ) => Promise<SystemOpenResult>;
 }
 
 export class ProjectFilesPanel {
@@ -178,6 +185,7 @@ export class ProjectFilesPanel {
   private readonly maxEntries: number;
   private readonly debounceMs: number;
   private readonly pollIntervalMs: number;
+  private readonly openPath: NonNullable<ProjectFilesPanelOptions["openPath"]>;
 
   private activeBody: BoxRenderable | ScrollBoxRenderable | null = null;
   private watcher: FSWatcher | null = null;
@@ -187,6 +195,10 @@ export class ProjectFilesPanel {
   private destroyed = false;
   private refreshing = false;
   private pendingRefresh = false;
+  private selectedRelPath: string | null = null;
+  private hoveredRelPath: string | null = null;
+  private readonly rows = new Map<string, BoxRenderable>();
+  private feedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(ctx: RenderContext, options: ProjectFilesPanelOptions) {
     this.ctx = ctx;
@@ -195,6 +207,7 @@ export class ProjectFilesPanel {
     this.maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
     this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    this.openPath = options.openPath ?? openWithSystem;
 
     this.element = new BoxRenderable(ctx, {
       id: "project-files-panel",
@@ -250,7 +263,109 @@ export class ProjectFilesPanel {
     }
   }
 
+  /** The entry last clicked (highlighted in the list). */
+  get selectedPath(): string | null {
+    return this.selectedRelPath;
+  }
+
+  /** Selects an entry and opens it with the system explorer / viewer. */
+  async openEntry(entry: ProjectFileEntry): Promise<SystemOpenResult> {
+    this.selectedRelPath = entry.relPath;
+    this.applyRowStyles();
+
+    const isDirectory = entry.type === "directory";
+    const label = isDirectory ? `${entry.name}/` : entry.name;
+    let result: SystemOpenResult;
+    try {
+      result = await this.openPath(
+        join(this.projectDir, entry.relPath),
+        isDirectory,
+      );
+    } catch (err) {
+      result = {
+        action: "failed",
+        detail: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    if (result.action === "opened") {
+      this.showFeedback(`✓ Opened ${label}`);
+    } else if (result.action === "revealed") {
+      this.showFeedback(`↗ Revealed ${label} (no viewer)`);
+    } else {
+      this.showFeedback(
+        `✗ Can't open ${label}${result.detail ? `: ${result.detail}` : ""}`,
+      );
+    }
+    return result;
+  }
+
+  private showFeedback(message: string): void {
+    if (this.destroyed || this.element.isDestroyed) return;
+    if (this.feedbackTimer) clearTimeout(this.feedbackTimer);
+    // Titles wider than the border are not drawn at all, so truncate.
+    const maxLen = Math.max(8, this.element.width - 6);
+    const text =
+      message.length > maxLen ? `${message.slice(0, maxLen - 1)}…` : message;
+    this.element.bottomTitle = ` ${text} `;
+    this.feedbackTimer = setTimeout(() => {
+      this.feedbackTimer = null;
+      if (!this.destroyed && !this.element.isDestroyed) {
+        this.element.bottomTitle = undefined;
+      }
+    }, FEEDBACK_CLEAR_MS);
+  }
+
+  private rowBackground(relPath: string): string {
+    if (relPath === this.selectedRelPath) return theme.selectionBg;
+    if (relPath === this.hoveredRelPath) return theme.surfaceElevated;
+    return theme.surface;
+  }
+
+  private applyRowStyles(): void {
+    for (const [relPath, row] of this.rows) {
+      if (!row.isDestroyed) row.backgroundColor = this.rowBackground(relPath);
+    }
+  }
+
+  private createRow(
+    entry: ProjectFileEntry,
+    content: TextRenderable["content"],
+  ) {
+    const row = new BoxRenderable(this.ctx, {
+      width: "100%",
+      height: 1,
+      flexShrink: 0,
+      flexDirection: "row",
+      backgroundColor: this.rowBackground(entry.relPath),
+      onMouseDown: (event) => {
+        event.stopPropagation();
+        void this.openEntry(entry);
+      },
+      onMouseOver: () => {
+        this.hoveredRelPath = entry.relPath;
+        this.applyRowStyles();
+      },
+      onMouseOut: () => {
+        if (this.hoveredRelPath === entry.relPath) {
+          this.hoveredRelPath = null;
+          this.applyRowStyles();
+        }
+      },
+    });
+    row.add(
+      new TextRenderable(this.ctx, {
+        content,
+        wrapMode: "none",
+        selectable: false,
+      }),
+    );
+    this.rows.set(entry.relPath, row);
+    return row;
+  }
+
   private clearActiveBody(): void {
+    this.rows.clear();
     if (!this.activeBody) return;
     const prev = this.activeBody;
     this.activeBody = null;
@@ -316,10 +431,10 @@ export class ProjectFilesPanel {
       const indent = "  ".repeat(entry.depth);
       if (entry.type === "directory") {
         scrollBox.add(
-          new TextRenderable(this.ctx, {
-            content: t`${indent}${bold(fg(theme.accent)(`▾ ${entry.name}/`))}`,
-            wrapMode: "none",
-          }),
+          this.createRow(
+            entry,
+            t`${indent}${bold(fg(theme.accent)(`▾ ${entry.name}/`))}`,
+          ),
         );
         continue;
       }
@@ -336,12 +451,7 @@ export class ProjectFilesPanel {
           ? t`${indent}${fg(theme.accentSecondary)("•")} ${fg(theme.accentSecondary)(entry.name)}${sizeSuffix}`
           : t`${indent}${fg(theme.textDim)("•")} ${fg(theme.text)(entry.name)}${sizeSuffix}`;
 
-      scrollBox.add(
-        new TextRenderable(this.ctx, {
-          content,
-          wrapMode: "none",
-        }),
-      );
+      scrollBox.add(this.createRow(entry, content));
     }
 
     if (snapshot.truncated) {
@@ -404,6 +514,11 @@ export class ProjectFilesPanel {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+    if (this.feedbackTimer) {
+      clearTimeout(this.feedbackTimer);
+      this.feedbackTimer = null;
+    }
+    this.rows.clear();
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;

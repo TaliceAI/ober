@@ -224,8 +224,12 @@ export class SelectQuestionWidget implements QuestionWidget {
 
     if (allowCustom) {
       selectOptions.push({
-        name: "Other (type custom answer)...",
-        description: hasDescriptions ? "Enter a custom response" : "",
+        name: request.customOptionLabel ?? "Other (type custom answer)...",
+        description: hasDescriptions
+          ? request.customOptionLabel
+            ? "Type your feedback or custom response"
+            : "Enter a custom response"
+          : "",
         value: CUSTOM_OPTION_SENTINEL,
       });
     }

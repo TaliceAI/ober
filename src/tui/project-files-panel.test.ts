@@ -149,3 +149,68 @@ describe("ProjectFilesPanel and 70%/30% sidebar layout", () => {
     }
   });
 });
+
+describe("ProjectFilesPanel click-to-open", () => {
+  it("opens a clicked file or directory with the system handler and highlights it", async () => {
+    const projectDir = await createTempDir();
+    await mkdir(join(projectDir, "output"), { recursive: true });
+    await writeFile(join(projectDir, "output/clip.mp4"), Buffer.alloc(10, 1));
+
+    const opened: Array<{ path: string; isDirectory: boolean }> = [];
+    const setup = await createTestRenderer({ width: 50, height: 12 });
+    const panel = new ProjectFilesPanel(setup.renderer, {
+      projectDir,
+      pollIntervalMs: 0,
+      debounceMs: 10,
+      openPath: async (path, isDirectory) => {
+        opened.push({ path, isDirectory });
+        return isDirectory
+          ? { action: "opened" }
+          : { action: "revealed", detail: "no default viewer" };
+      },
+    });
+
+    try {
+      setup.renderer.root.add(panel.element);
+      // The constructor's initial scan may still be in flight.
+      for (let i = 0; i < 50; i++) {
+        await panel.refresh();
+        await setup.renderOnce();
+        if (setup.captureCharFrame().includes("clip.mp4")) break;
+        await Bun.sleep(10);
+      }
+
+      const lines = setup.captureCharFrame().split("\n");
+      const fileRow = lines.findIndex((line) => line.includes("clip.mp4"));
+      const dirRow = lines.findIndex((line) => line.includes("output/"));
+      expect(fileRow).toBeGreaterThan(0);
+
+      await setup.mockMouse.click(
+        lines[fileRow]!.indexOf("clip.mp4") + 1,
+        fileRow,
+      );
+      await Bun.sleep(0);
+      await setup.renderOnce();
+
+      expect(opened).toEqual([
+        { path: join(projectDir, "output/clip.mp4"), isDirectory: false },
+      ]);
+      expect(panel.selectedPath).toBe("output/clip.mp4");
+      // No viewer available: the item is revealed in the file explorer.
+      expect(setup.captureCharFrame()).toContain("Revealed clip.mp4");
+
+      await setup.mockMouse.click(4, dirRow);
+      await Bun.sleep(0);
+      await setup.renderOnce();
+      expect(opened[1]).toEqual({
+        path: join(projectDir, "output"),
+        isDirectory: true,
+      });
+      expect(panel.selectedPath).toBe("output");
+      expect(setup.captureCharFrame()).toContain("Opened output/");
+    } finally {
+      panel.destroy();
+      await setup.dispose();
+    }
+  });
+});

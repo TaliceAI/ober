@@ -11,6 +11,7 @@ import {
   t,
   type RenderContext,
 } from "@opentui/core";
+import type { PlanApprovalStatus } from "../agent/types.ts";
 import { theme } from "./theme.ts";
 
 export const PLAN_FILENAME = "PLAN.md";
@@ -30,7 +31,7 @@ export interface ParsedPlan {
 }
 
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
-const TASK_RE = /^(\s*)(?:[-*+]\s+)?\[([ xX✓✔]?)\]\s+(.*)$/;
+const TASK_RE = /^(\s*)(?:(?:[-*+]|\d+[.)])\s+)?\[([ xX✓✔]?)\]\s+(.*)$/;
 const BULLET_RE = /^(\s*)[-*+]\s+(.*)$/;
 
 export function parsePlanMarkdown(markdown: string): ParsedPlan {
@@ -127,6 +128,7 @@ export class PlanPanel {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private lastContent: string | null | undefined = undefined;
+  private approvalStatus: PlanApprovalStatus = "none";
   private destroyed = false;
   private refreshing = false;
   private pendingRefresh = false;
@@ -156,6 +158,42 @@ export class PlanPanel {
     this.renderEmptyState();
     this.startWatching();
     void this.refresh();
+  }
+
+  setApprovalStatus(status: PlanApprovalStatus): void {
+    if (this.destroyed || this.element.isDestroyed) return;
+    if (this.approvalStatus === status) return;
+    this.approvalStatus = status;
+    if (this.lastContent && this.lastContent.trim()) {
+      this.applyTitle(parsePlanMarkdown(this.lastContent));
+    }
+  }
+
+  private applyTitle(parsed: ParsedPlan): void {
+    const statusSuffix =
+      this.approvalStatus === "pending_approval"
+        ? " · Awaiting Approval"
+        : this.approvalStatus === "revision_pending"
+          ? " · Revision"
+          : "";
+
+    if (parsed.totalTasks > 0) {
+      this.element.title = ` Plan (${parsed.completedTasks}/${parsed.totalTasks})${statusSuffix} `;
+      this.element.titleColor =
+        this.approvalStatus === "pending_approval" ||
+        this.approvalStatus === "revision_pending"
+          ? theme.warning
+          : parsed.completedTasks === parsed.totalTasks
+            ? theme.success
+            : theme.accentSecondary;
+    } else {
+      this.element.title = ` Plan · ${PLAN_FILENAME}${statusSuffix} `;
+      this.element.titleColor =
+        this.approvalStatus === "pending_approval" ||
+        this.approvalStatus === "revision_pending"
+          ? theme.warning
+          : theme.accentSecondary;
+    }
   }
 
   async refresh(): Promise<void> {
@@ -237,17 +275,7 @@ export class PlanPanel {
     }
 
     this.clearActiveBody();
-
-    if (parsed.totalTasks > 0) {
-      this.element.title = ` Plan (${parsed.completedTasks}/${parsed.totalTasks}) `;
-      this.element.titleColor =
-        parsed.completedTasks === parsed.totalTasks
-          ? theme.success
-          : theme.accentSecondary;
-    } else {
-      this.element.title = ` Plan · ${PLAN_FILENAME} `;
-      this.element.titleColor = theme.accentSecondary;
-    }
+    this.applyTitle(parsed);
 
     const scrollBox = new ScrollBoxRenderable(this.ctx, {
       id: "plan-scroll-content",

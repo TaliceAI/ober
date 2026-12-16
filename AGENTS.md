@@ -50,3 +50,4 @@ To test the harness till completion, here's a list of short initial prompts that
 - Create a video about factoring integets and why it's a hard problem. Make it fit to at most 60 seconds.
 - Create a video about Hungarian wine culture, popular wines in the region and why spritzer is the best dring ever invented.
 - Create a video for instagram about 5 fun rare facts about cats.
+- Create a video using FFMPEG with a solid tomato color and a test tone of 420Hz

@@ -8,6 +8,8 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Added
 
+- **Tool Workbench architecture (`src/agent/workbench.ts`)**: replaced eager tool-schema injection with an on-demand workbench providing two tools — `search` (always available, the sole tool provided by default) and `dispose` (provided once tools are loaded) — with available core and plugin tool names listed as separated comma-separated strings at the end of the system prompt. Searched tools (plus plugin guidance) load dynamically for the next request, and `dispose` unloads tools when finished.
+- **LLM context debug logger (`LlmDebugLogger`)**: dedicated JSONL debug logger (`ses_[hash].llm-debug.jsonl`) that records only LLM calls alongside the active user prompt, full `systemPrompt`, full `tools` schemas, full `messages` array, `ContextManager` budget/compaction stats, and provider responses/errors for inspecting context management behavior.
 - **Local plugin system (`src/plugins/`)**: introduced an MCP-inspired local plugin protocol (agent-discoverable description and instructions, tool schema catalog, local execution backend without REST/networking, real-time `AsyncIterable` streaming, health checks, and `onEnable`/`onDisable` lifecycle hooks) with tool selection colocated in `src/plugins/tool-selection.ts` and persisted enable/disable/per-tool config in `~/.talice/config.json`.
 - **FFmpeg plugin (`src/plugins/ffmpeg/`)**: extracted `ffmpeg_render`, `ffmpeg_compress_image`, and `probe_media` into the first built-in Gaffer plugin, enabled by default.
 - **Plugins modal (`Plugins (p)`)**: added a split-panel Plugins modal in the header menu to inspect plugin descriptions/health, enable or disable plugins, and toggle individual plugin tools live in the agent context.
@@ -20,6 +22,9 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Changed
 
+- `AgentLoop`, `ToolExecutor`, `Guardrails`, `PlanWorkflowController`, `ContextManager` compaction (`summary.ts`), and the TUI now run on the on-demand `ToolWorkbench` (`search` / `dispose`) by default, rejecting unloaded tool calls with coaching guidance, pruning disabled plugin tools live, and compacting old `search` schema responses down to tool names.
+- `get_configured_models`, `ask_question`, and approved `request_plan_approval` now include workbench-aware `dispose` nudges (tailored to currently loaded planning tools) so small local models put back planning tools before execution.
+- `ffmpeg_render` and FFmpeg plugin instructions now include a concise `lavfi` synthetic color + sine-tone example so small local models do not hallucinate invalid audio/video flags.
 - Removed hardcoded FFmpeg/ffprobe references from `AgentLoop`, `project-rules.ts`, `PlanWorkflowController`, `get_configured_models`, `generate_media`, `DEFAULT_SYSTEM_PROMPT`, `ToolExecutionWidget`, and info modals; tools now declare `writePathArgs`, `sideEffects`, and `formatSummary` generically, and `AgentLoop` injects enabled plugin descriptions and tools dynamically.
 - Split the agent runtime into modules: `agent/context/` (estimate, sequence, summary, truncate, manager), `agent/loop/` (model invoker, tool executor, project rules) and `agent/plan/`.
 - Moved the shared ffmpeg process handling into `ffmpeg-runner.ts`.
@@ -29,6 +34,7 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Fixed
 
+- **Empty `stop` crashes from dropped tool calls & `search` schema duplication**: `ModelInvoker` now retries empty `stop` responses transiently (default 2 retries) with a recovery hint listing currently callable tools and any unloaded tools mentioned in `thinking` (without polluting `AgentMemory`), and `search` now returns compact parameter summaries (`requiredParams`/`optionalParams`) instead of duplicating full JSON schemas already sent in `tools[]`. See [postmortem](postmortems/2026-12-16-empty-stop-dropped-tool-calls-and-schema-duplication.md).
 - **Tool amnesia loop**: tool calls and their results are now kept in memory instead of being dropped after one step. Compaction keeps tool call/result groups together and preserves user prompts and `ask_question` answers. See [postmortem](postmortems/2026-12-13-tool-amnesia-loop-and-plan-approval-workflow.md).
 - **User prompts evicted from memory**: `AgentMemory` now holds up to 1000 messages, always keeps the first user prompt, and never leaves a `tool` message without its call.
 - **HeyGen video resolution**: resolution tiers (`480p`, `720p`→`768p`, `1080p`, `2k`) are now sent in `providerOptions.heygen.resolution`.

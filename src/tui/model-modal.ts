@@ -463,6 +463,7 @@ export class ModelConfigModal implements ActiveModalController {
       focusedBackgroundColor: theme.surfaceElevated,
       cursorColor: theme.accentSecondary,
       selectionBg: theme.selectionBg,
+      selectionFg: theme.text,
     });
 
     this.mediaSearchInput.on(InputRenderableEvents.INPUT, (value: string) => {
@@ -1273,6 +1274,7 @@ export class ModelConfigModal implements ActiveModalController {
       focusedBackgroundColor: theme.surface,
       cursorColor: theme.accent,
       selectionBg: theme.selectionBg,
+      selectionFg: theme.text,
     });
 
     input.on(InputRenderableEvents.ENTER, (rawValue: string) => {

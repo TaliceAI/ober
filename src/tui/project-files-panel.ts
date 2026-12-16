@@ -426,6 +426,7 @@ export class ProjectFilesPanel {
       border: false,
       backgroundColor: theme.surface,
     });
+    scrollBox.focusable = false;
 
     for (const entry of snapshot.entries) {
       const indent = "  ".repeat(entry.depth);

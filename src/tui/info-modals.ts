@@ -12,6 +12,7 @@ import {
 import type { ModelSelectionState } from "../models/selection-service.ts";
 import type { PluginState } from "../plugins/types.ts";
 import { ModalDialog } from "./modal.ts";
+import { enableAreaSelection } from "./selection-clipboard.ts";
 import { theme } from "./theme.ts";
 
 export interface ActiveModalController {
@@ -67,6 +68,7 @@ export class AboutModal implements ActiveModalController {
       border: false,
       backgroundColor: theme.surfaceElevated,
     });
+    enableAreaSelection(ctx, this.scrollBox);
 
     const addSection = (heading: string, lines: string[]) => {
       const section = new BoxRenderable(ctx, {
@@ -228,6 +230,7 @@ export class HelpModal implements ActiveModalController {
       border: false,
       backgroundColor: theme.surfaceElevated,
     });
+    enableAreaSelection(ctx, this.scrollBox);
 
     const addSection = (heading: string, rows: Array<[string, string]>) => {
       const section = new BoxRenderable(ctx, {
@@ -267,6 +270,10 @@ export class HelpModal implements ActiveModalController {
       ],
       ["i / Enter (blurred)", "Return focus to the Prompt Input box"],
       ["Alt/Ctrl+Enter, Ctrl+S", "Submit your prompt to Talice Gaffer"],
+      [
+        "Drag / double-click",
+        "Select text anywhere to copy it to the clipboard automatically",
+      ],
       ["Ctrl+C", "Quit Gaffer and flush the session log"],
     ]);
 

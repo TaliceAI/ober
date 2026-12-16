@@ -12,6 +12,7 @@ import {
   type RenderContext,
 } from "@opentui/core";
 import type { PlanApprovalStatus } from "../agent/types.ts";
+import { enableAreaSelection } from "./selection-clipboard.ts";
 import { theme } from "./theme.ts";
 
 export const PLAN_FILENAME = "PLAN.md";
@@ -262,6 +263,7 @@ export class PlanPanel {
         wrapMode: "word",
       }),
     );
+    enableAreaSelection(this.ctx, emptyBox);
 
     this.activeBody = emptyBox;
     this.element.add(emptyBox);
@@ -286,6 +288,8 @@ export class PlanPanel {
       border: false,
       backgroundColor: theme.surface,
     });
+    scrollBox.focusable = false;
+    enableAreaSelection(this.ctx, scrollBox);
 
     parsed.lines.forEach((line, index) => {
       const isFirst = index === 0;

@@ -102,6 +102,7 @@ export class TextQuestionWidget implements QuestionWidget {
       focusedBackgroundColor: theme.surface,
       cursorColor: theme.accent,
       selectionBg: theme.selectionBg,
+      selectionFg: theme.text,
       onKeyDown: (key: KeyEvent) => {
         if (key.name === "escape") {
           this.settle({
@@ -365,6 +366,7 @@ export class SelectQuestionWidget implements QuestionWidget {
       focusedBackgroundColor: theme.surface,
       cursorColor: theme.accent,
       selectionBg: theme.selectionBg,
+      selectionFg: theme.text,
       onKeyDown: (key: KeyEvent) => {
         if (key.name === "escape") {
           this.closeCustomInput();

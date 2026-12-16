@@ -37,6 +37,12 @@ import {
   createQuestionWidget,
   type QuestionWidget,
 } from "./question-widget.ts";
+import {
+  attachSelectionClipboard,
+  enableAreaSelection,
+  formatCopiedFeedback,
+  type SelectionClipboardController,
+} from "./selection-clipboard.ts";
 import { theme } from "./theme.ts";
 import { ToolExecutionWidget } from "./tool-output.ts";
 
@@ -51,6 +57,7 @@ const FOCUSED_INPUT_HINT =
   " Esc: menu keys (m/p/a/h) · Alt/Ctrl+Enter: send · Ctrl+C: quit ";
 const BLURRED_INPUT_HINT =
   " Menu mode: m=Model · p=Plugins · a=About · h=Help · i/Enter: type ";
+const COPY_FEEDBACK_CLEAR_MS = 2_500;
 
 function formatModelLabel(service: ManagedModelService): string {
   return service.provider.name;
@@ -102,6 +109,8 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   let isDestroyed = false;
   let activeTurnController: AbortController | null = null;
   let healthCheckSeq = 0;
+  let selectionClipboard: SelectionClipboardController | null = null;
+  let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   const stopActiveToolWidgets = () => {
     for (const widget of activeToolWidgets.values()) {
@@ -140,10 +149,18 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     exitOnCtrlC: true,
     targetFps: 60,
     backgroundColor: theme.bg,
+    selectionBg: theme.selectionBg,
+    selectionFg: theme.text,
     useMouse: true,
     onDestroy: () => {
       isDestroyed = true;
       activeTurnController?.abort();
+      if (copyFeedbackTimer) {
+        clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = null;
+      }
+      selectionClipboard?.dispose();
+      selectionClipboard = null;
       renderer.keyInput.off("keypress", handleGlobalKeypress);
       closeModal(false);
       stopActiveToolWidgets();
@@ -223,8 +240,41 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     backgroundColor: theme.surface,
     title: " Workspace ",
     titleColor: theme.textMuted,
+    bottomTitleAlignment: "right",
     stickyScroll: true,
     stickyStart: "bottom",
+  });
+  // ScrollBoxRenderable defaults to focusable=true and ignores options.focusable=false;
+  // setting the property keeps chatInput focused when selecting text in the feed.
+  feedBox.focusable = false;
+  enableAreaSelection(renderer, feedBox);
+
+  const showCopyFeedback = (message: string) => {
+    if (isDestroyed || feedBox.isDestroyed) return;
+    if (copyFeedbackTimer) {
+      clearTimeout(copyFeedbackTimer);
+      copyFeedbackTimer = null;
+    }
+    const maxLen = Math.max(8, feedBox.width - 6);
+    const trimmed =
+      message.length > maxLen ? `${message.slice(0, maxLen - 1)}…` : message;
+    feedBox.bottomTitle = ` ${trimmed} `;
+    copyFeedbackTimer = setTimeout(() => {
+      copyFeedbackTimer = null;
+      if (!isDestroyed && !feedBox.isDestroyed) {
+        feedBox.bottomTitle = undefined;
+      }
+    }, COPY_FEEDBACK_CLEAR_MS);
+  };
+
+  selectionClipboard = attachSelectionClipboard(renderer, {
+    onCopied: ({ charCount, lineCount, outcome }) => {
+      if (outcome.ok) {
+        showCopyFeedback(formatCopiedFeedback(charCount, lineCount));
+      } else {
+        showCopyFeedback("✗ Clipboard copy failed");
+      }
+    },
   });
 
   const appendMessage = (
@@ -461,6 +511,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     focusedBackgroundColor: theme.surfaceElevated,
     cursorColor: theme.accent,
     selectionBg: theme.selectionBg,
+    selectionFg: theme.text,
     wrapMode: "word",
     keyBindings: [
       ...defaultTextareaKeyBindings,
@@ -572,6 +623,9 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     activeModal = null;
     activeModalKind = null;
     header.setActiveMenu(null);
+    if (!isDestroyed) {
+      renderer.clearSelection();
+    }
     if (!isDestroyed && !renderer.root.isDestroyed) {
       renderer.root.remove(modal.element);
     }
@@ -591,6 +645,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       return;
     }
     closeModal(false);
+    renderer.clearSelection();
     blurChatInput();
 
     let modal: ActiveModalController;
@@ -664,6 +719,15 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       if (lower === "h") {
         key.preventDefault();
         openModal("help");
+        return;
+      }
+    }
+
+    if (key.name === "escape") {
+      const selectedText = renderer.getSelection()?.getSelectedText() ?? "";
+      if (selectedText.length > 0) {
+        key.preventDefault();
+        renderer.clearSelection();
         return;
       }
     }

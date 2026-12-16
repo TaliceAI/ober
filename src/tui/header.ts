@@ -158,7 +158,6 @@ export class GafferHeader {
       height: 2,
       flexShrink: 0,
       textAlign: "right",
-      selectable: false,
       content: "",
     });
     this.renderStatus();

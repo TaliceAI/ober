@@ -9,7 +9,7 @@ import {
 } from "@opentui/core";
 import { theme } from "./theme.ts";
 
-export type HeaderMenuAction = "model" | "about" | "help";
+export type HeaderMenuAction = "model" | "plugins" | "about" | "help";
 
 export interface GafferHeaderOptions {
   sessionId: string;
@@ -27,6 +27,7 @@ interface MenuItemSpec {
 
 const MENU_ITEMS: MenuItemSpec[] = [
   { action: "model", label: "Model", shortcut: "m" },
+  { action: "plugins", label: "Plugins", shortcut: "p" },
   { action: "about", label: "About", shortcut: "a" },
   { action: "help", label: "Help", shortcut: "h" },
 ];

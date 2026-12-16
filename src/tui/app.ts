@@ -12,11 +12,16 @@ import {
   type CliRenderer,
   type KeyEvent,
 } from "@opentui/core";
-import { AgentLoop, createDefaultToolRegistry } from "../agent/index.ts";
+import { AgentLoop } from "../agent/index.ts";
 import {
   ModelSelectionService,
   type ManagedModelService,
 } from "../models/index.ts";
+import {
+  createDefaultPluginManager,
+  createSelectedToolRegistry,
+  type PluginManager,
+} from "../plugins/index.ts";
 import { GafferHeader, type HeaderMenuAction } from "./header.ts";
 import {
   AboutModal,
@@ -26,6 +31,7 @@ import {
 import { LoadingMessage } from "./loading.ts";
 import { ModelConfigModal } from "./model-modal.ts";
 import { PlanPanel } from "./plan-panel.ts";
+import { PluginsModal } from "./plugins-modal.ts";
 import { ProjectFilesPanel } from "./project-files-panel.ts";
 import {
   createQuestionWidget,
@@ -38,12 +44,13 @@ export interface StartTuiOptions {
   projectDir?: string;
   configDir?: string;
   modelSelectionService?: ModelSelectionService;
+  pluginManager?: PluginManager;
 }
 
 const FOCUSED_INPUT_HINT =
-  " Esc: menu keys (m/a/h) · Alt/Ctrl+Enter: send · Ctrl+C: quit ";
+  " Esc: menu keys (m/p/a/h) · Alt/Ctrl+Enter: send · Ctrl+C: quit ";
 const BLURRED_INPUT_HINT =
-  " Menu mode: m=Model · a=About · h=Help · i/Enter: type ";
+  " Menu mode: m=Model · p=Plugins · a=About · h=Help · i/Enter: type ";
 
 function formatModelLabel(service: ManagedModelService): string {
   return service.provider.name;
@@ -65,13 +72,21 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   const { init: configInit, state: initialModelState } =
     await modelSelectionService.initialize();
 
+  const pluginManager =
+    options?.pluginManager ??
+    createDefaultPluginManager({
+      store: modelSelectionService.store,
+    });
+  await pluginManager.initialize();
+
   let activeService: ManagedModelService = initialModelState.activeService;
 
   const agent = new AgentLoop({
     provider: activeService.provider,
     projectDir,
-    tools: createDefaultToolRegistry(),
+    tools: createSelectedToolRegistry({ pluginManager }),
     mediaRuntime: modelSelectionService.getMediaRuntimeAccess(),
+    pluginRuntime: pluginManager.getPluginRuntimeAccess(),
   });
 
   const sessionId = agent.memory.sessionId;
@@ -322,7 +337,11 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         setStatus(`TOOL: ${event.call.name}`, theme.accentSecondary);
         const existing = activeToolWidgets.get(event.call.id);
         existing?.stop();
-        const toolWidget = new ToolExecutionWidget(renderer, event.call);
+        const toolWidget = new ToolExecutionWidget(
+          renderer,
+          event.call,
+          agent.tools.get(event.call.name),
+        );
         activeToolWidgets.set(event.call.id, toolWidget);
         feedBox.add(toolWidget.element);
         break;
@@ -577,14 +596,21 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
           runModelHealthCheck(service, { isStartup: false });
         },
       });
+    } else if (kind === "plugins") {
+      modal = new PluginsModal(renderer, {
+        manager: pluginManager,
+        onClose: () => closeModal(true),
+      });
     } else if (kind === "about") {
       modal = new AboutModal(renderer, {
         projectDir,
         modelState: modelSelectionService.getState(),
+        plugins: pluginManager.getStates(),
         onClose: () => closeModal(true),
       });
     } else {
       modal = new HelpModal(renderer, {
+        plugins: pluginManager.getStates(),
         onClose: () => closeModal(true),
       });
     }
@@ -608,12 +634,17 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       return;
     }
 
-    // Alt/Option + m / a / h opens modals even while typing in Prompt Input
+    // Alt/Option + m / p / a / h opens modals even while typing in Prompt Input
     if ((key.meta || key.option) && !key.ctrl) {
       const lower = key.name.toLowerCase();
       if (lower === "m") {
         key.preventDefault();
         openModal("model");
+        return;
+      }
+      if (lower === "p") {
+        key.preventDefault();
+        openModal("plugins");
         return;
       }
       if (lower === "a") {
@@ -642,6 +673,11 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       if (lower === "m") {
         key.preventDefault();
         openModal("model");
+        return;
+      }
+      if (lower === "p") {
+        key.preventDefault();
+        openModal("plugins");
         return;
       }
       if (lower === "a") {

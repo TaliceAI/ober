@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { createDefaultToolRegistryWithPlugins } from "../plugins/index.ts";
 import { CommandOutputBuffer } from "./command-output-buffer.ts";
 import { formatToolCommandSummary } from "./tool-output.ts";
 
@@ -79,51 +80,75 @@ describe("CommandOutputBuffer", () => {
 });
 
 describe("formatToolCommandSummary", () => {
-  it("formats run_command, ffmpeg_render, and probe_media concisely", () => {
+  it("formats core tools and delegates plugin tool summaries to the plugin definition", () => {
+    const registry = createDefaultToolRegistryWithPlugins();
+
     expect(
-      formatToolCommandSummary({
-        id: "1",
-        name: "run_command",
-        args: { command: "echo hi", cwd: "scenes" },
-      }),
+      formatToolCommandSummary(
+        {
+          id: "1",
+          name: "run_command",
+          args: { command: "echo hi", cwd: "scenes" },
+        },
+        registry.get("run_command"),
+      ),
     ).toBe("$ echo hi  (cwd: scenes)");
 
     expect(
-      formatToolCommandSummary({
-        id: "2",
-        name: "ffmpeg_render",
-        args: {
-          args: ["-y", "-i", "my clip.mp4", "-vf", "scale=1280:720", "out.mp4"],
+      formatToolCommandSummary(
+        {
+          id: "2",
+          name: "ffmpeg_render",
+          args: {
+            args: [
+              "-y",
+              "-i",
+              "my clip.mp4",
+              "-vf",
+              "scale=1280:720",
+              "out.mp4",
+            ],
+          },
         },
-      }),
+        registry.get("ffmpeg_render"),
+      ),
     ).toBe("$ ffmpeg -y -i 'my clip.mp4' -vf scale=1280:720 out.mp4");
 
     expect(
-      formatToolCommandSummary({
-        id: "3",
-        name: "probe_media",
-        args: { path: "clips/intro 01.mp4" },
-      }),
+      formatToolCommandSummary(
+        {
+          id: "3",
+          name: "probe_media",
+          args: { path: "clips/intro 01.mp4" },
+        },
+        registry.get("probe_media"),
+      ),
     ).toBe("$ ffprobe 'clips/intro 01.mp4'");
 
     expect(
-      formatToolCommandSummary({
-        id: "4",
-        name: "get_configured_models",
-        args: { category: "video" },
-      }),
+      formatToolCommandSummary(
+        {
+          id: "4",
+          name: "get_configured_models",
+          args: { category: "video" },
+        },
+        registry.get("get_configured_models"),
+      ),
     ).toBe("Inspecting configured models (video)");
 
     expect(
-      formatToolCommandSummary({
-        id: "5",
-        name: "generate_media",
-        args: {
-          kind: "image",
-          model: "google/gemini-nano-banana-3",
-          outputPath: "assets/cat.png",
+      formatToolCommandSummary(
+        {
+          id: "5",
+          name: "generate_media",
+          args: {
+            kind: "image",
+            model: "google/gemini-nano-banana-3",
+            outputPath: "assets/cat.png",
+          },
         },
-      }),
+        registry.get("generate_media"),
+      ),
     ).toBe("Generating [image] google/gemini-nano-banana-3 -> assets/cat.png");
   });
 });

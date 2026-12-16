@@ -7,6 +7,7 @@ import {
   t,
   type RenderContext,
 } from "@opentui/core";
+import type { AgentTool } from "../agent/tools.ts";
 import type { ToolCall, ToolResult } from "../agent/types.ts";
 import { CommandOutputBuffer } from "./command-output-buffer.ts";
 import { theme } from "./theme.ts";
@@ -29,12 +30,6 @@ const MAX_GENERIC_ARGS_CHARS = 240;
 
 let nextToolWidgetSeq = 0;
 
-function shellQuote(arg: string): string {
-  if (arg === "") return "''";
-  if (/^[a-zA-Z0-9_./:=,@+-]+$/.test(arg)) return arg;
-  return `'${arg.replace(/'/g, "'\\''")}'`;
-}
-
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
   const seconds = ms / 1000;
@@ -44,30 +39,21 @@ function formatDuration(ms: number): string {
   return `${minutes}m ${remSeconds}s`;
 }
 
-export function formatToolCommandSummary(call: ToolCall): string {
+export function formatToolCommandSummary(
+  call: ToolCall,
+  tool?: Pick<AgentTool, "formatSummary">,
+): string {
+  if (tool?.formatSummary) {
+    const formatted = tool.formatSummary(call.args);
+    if (formatted) return formatted;
+  }
+
   if (call.name === "run_command" && typeof call.args.command === "string") {
     const cwd =
       typeof call.args.cwd === "string" && call.args.cwd
         ? `  (cwd: ${call.args.cwd})`
         : "";
     return `$ ${call.args.command}${cwd}`;
-  }
-
-  if (
-    call.name === "ffmpeg_render" &&
-    Array.isArray(call.args.args) &&
-    call.args.args.every((item) => typeof item === "string")
-  ) {
-    const cmd = `ffmpeg ${call.args.args.map(shellQuote).join(" ")}`;
-    const cwd =
-      typeof call.args.cwd === "string" && call.args.cwd
-        ? `  (cwd: ${call.args.cwd})`
-        : "";
-    return `$ ${cmd}${cwd}`;
-  }
-
-  if (call.name === "probe_media" && typeof call.args.path === "string") {
-    return `$ ffprobe ${shellQuote(call.args.path)}`;
   }
 
   if (call.name === "get_configured_models") {
@@ -119,6 +105,7 @@ export class ToolExecutionWidget {
 
   private readonly ctx: RenderContext;
   private readonly call: ToolCall;
+  private readonly pluginId?: string;
   private readonly widgetSeq: number;
   private readonly headerText: TextRenderable;
   private readonly buffer = new CommandOutputBuffer();
@@ -132,9 +119,14 @@ export class ToolExecutionWidget {
   private finished = false;
   private dirty = false;
 
-  constructor(ctx: RenderContext, call: ToolCall) {
+  constructor(
+    ctx: RenderContext,
+    call: ToolCall,
+    tool?: Pick<AgentTool, "formatSummary" | "pluginId">,
+  ) {
     this.ctx = ctx;
     this.call = call;
+    this.pluginId = tool?.pluginId;
     this.widgetSeq = ++nextToolWidgetSeq;
 
     this.element = new BoxRenderable(ctx, {
@@ -153,7 +145,7 @@ export class ToolExecutionWidget {
 
     this.element.add(
       new TextRenderable(ctx, {
-        content: formatToolCommandSummary(call),
+        content: formatToolCommandSummary(call, tool),
         fg: theme.textMuted,
         wrapMode: "char",
       }),
@@ -197,17 +189,20 @@ export class ToolExecutionWidget {
 
     const exitMeta = extractCommandExitMeta(result);
     const duration = formatDuration(result.durationMs);
+    const labelPrefix = this.pluginId
+      ? `Plugin (${this.pluginId}) · ${result.name}`
+      : `Tool · ${result.name}`;
 
     if (!result.ok) {
-      this.headerText.content = t`${bold(fg("#f7768e")(`✗ Tool · ${result.name} failed`))} ${dim(fg(theme.textMuted)(duration))}`;
+      this.headerText.content = t`${bold(fg("#f7768e")(`✗ ${labelPrefix} failed`))} ${dim(fg(theme.textMuted)(duration))}`;
     } else if (exitMeta?.timedOut) {
-      this.headerText.content = t`${bold(fg(theme.warning)(`! Tool · ${result.name} timed out`))} ${dim(fg(theme.textMuted)(duration))}`;
+      this.headerText.content = t`${bold(fg(theme.warning)(`! ${labelPrefix} timed out`))} ${dim(fg(theme.textMuted)(duration))}`;
     } else if (exitMeta?.aborted) {
-      this.headerText.content = t`${bold(fg(theme.warning)(`! Tool · ${result.name} aborted`))} ${dim(fg(theme.textMuted)(duration))}`;
+      this.headerText.content = t`${bold(fg(theme.warning)(`! ${labelPrefix} aborted`))} ${dim(fg(theme.textMuted)(duration))}`;
     } else if (exitMeta?.exitCode !== undefined && exitMeta.exitCode !== 0) {
-      this.headerText.content = t`${bold(fg(theme.warning)(`! Tool · ${result.name} (exit ${exitMeta.exitCode})`))} ${dim(fg(theme.textMuted)(duration))}`;
+      this.headerText.content = t`${bold(fg(theme.warning)(`! ${labelPrefix} (exit ${exitMeta.exitCode})`))} ${dim(fg(theme.textMuted)(duration))}`;
     } else {
-      this.headerText.content = t`${bold(fg(theme.success)(`✓ Tool · ${result.name}`))} ${dim(fg(theme.textMuted)(duration))}`;
+      this.headerText.content = t`${bold(fg(theme.success)(`✓ ${labelPrefix}`))} ${dim(fg(theme.textMuted)(duration))}`;
     }
 
     if (this.buffer.hasOutput()) {
@@ -239,7 +234,10 @@ export class ToolExecutionWidget {
   private renderRunningHeader() {
     const spinner = SPINNER_FRAMES[this.frameIndex % SPINNER_FRAMES.length]!;
     const elapsed = formatDuration(performance.now() - this.startedAt);
-    return t`${bold(fg(theme.warning)(`Tool · ${this.call.name}`))} ${fg(theme.accentSecondary)(spinner)} ${dim(fg(theme.textMuted)(elapsed))}`;
+    const labelPrefix = this.pluginId
+      ? `Plugin (${this.pluginId}) · ${this.call.name}`
+      : `Tool · ${this.call.name}`;
+    return t`${bold(fg(theme.warning)(labelPrefix))} ${fg(theme.accentSecondary)(spinner)} ${dim(fg(theme.textMuted)(elapsed))}`;
   }
 
   private ensureOutputBox(): void {

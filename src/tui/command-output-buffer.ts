@@ -17,8 +17,8 @@ export interface CommandOutputBufferOptions {
 
 /**
  * Rolling terminal output buffer that handles ANSI escape sequences,
- * CRLF newlines, and standalone carriage returns (`\r`, as used by ffmpeg
- * and progress bars) across arbitrary streaming chunk boundaries.
+ * CRLF newlines, and standalone carriage returns (`\r`, as used by progress
+ * bars and streaming encoders) across arbitrary streaming chunk boundaries.
  */
 export class CommandOutputBuffer {
   private readonly maxStoredLines: number;

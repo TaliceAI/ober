@@ -8,6 +8,9 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Added
 
+- **Local plugin system (`src/plugins/`)**: introduced an MCP-inspired local plugin protocol (agent-discoverable description and instructions, tool schema catalog, local execution backend without REST/networking, real-time `AsyncIterable` streaming, health checks, and `onEnable`/`onDisable` lifecycle hooks) with tool selection colocated in `src/plugins/tool-selection.ts` and persisted enable/disable/per-tool config in `~/.talice/config.json`.
+- **FFmpeg plugin (`src/plugins/ffmpeg/`)**: extracted `ffmpeg_render`, `ffmpeg_compress_image`, and `probe_media` into the first built-in Gaffer plugin, enabled by default.
+- **Plugins modal (`Plugins (p)`)**: added a split-panel Plugins modal in the header menu to inspect plugin descriptions/health, enable or disable plugins, and toggle individual plugin tools live in the agent context.
 - **Ping provider**: a local LLM server with an OpenAI-compatible API, usable as the harness model. It has model discovery, a health check and a real context window from the server. You can configure it in `~/.talice` (`providers.ping.baseUrl`, `PING_BASE_URL`) and in the Model modal.
 - **Plan approval workflow**: `PLAN.md` moves through `none → pending_approval → approved ↔ revision_pending`. Asset generation and rendering stay blocked until the user approves the plan through the new `request_plan_approval` tool. When the user asks for edits, the plan unlocks so the agent can revise it and ask for approval again.
 - **`update_plan_tasks` tool**: ticks or unticks a single `PLAN.md` checkbox by index or by matching text, so the agent no longer rewrites the whole file.
@@ -17,6 +20,7 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Changed
 
+- Removed hardcoded FFmpeg/ffprobe references from `AgentLoop`, `project-rules.ts`, `PlanWorkflowController`, `get_configured_models`, `generate_media`, `DEFAULT_SYSTEM_PROMPT`, `ToolExecutionWidget`, and info modals; tools now declare `writePathArgs`, `sideEffects`, and `formatSummary` generically, and `AgentLoop` injects enabled plugin descriptions and tools dynamically.
 - Split the agent runtime into modules: `agent/context/` (estimate, sequence, summary, truncate, manager), `agent/loop/` (model invoker, tool executor, project rules) and `agent/plan/`.
 - Moved the shared ffmpeg process handling into `ffmpeg-runner.ts`.
 - The Vercel and Ping providers now share one `OpenAiCompatibleProvider` client.
@@ -32,6 +36,7 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Removed
 
+- Hardcoded FFmpeg tools (`src/agent/tools/ffmpeg-runner.ts`, `ffmpeg-render.ts`, `ffmpeg-compress-image.ts`, `probe-media.ts`), replaced by the FFmpeg plugin in `src/plugins/ffmpeg/`.
 - `guardrails/plan-guard.ts`, replaced by `agent/plan/`.
 
 ## 2026-12-13

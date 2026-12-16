@@ -3,11 +3,18 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestRenderer } from "@opentui/core/testing";
+import { createCoreToolRegistry } from "../agent/tools/index.ts";
 import { ModelSelectionService } from "../models/selection-service.ts";
 import { FALLBACK_VERCEL_MODELS } from "../models/vercel.ts";
+import {
+  createDefaultPluginManager,
+  createFfmpegPlugin,
+  PluginManager,
+} from "../plugins/index.ts";
 import { GafferHeader, type HeaderMenuAction } from "./header.ts";
 import { AboutModal, HelpModal } from "./info-modals.ts";
 import { ModelConfigModal } from "./model-modal.ts";
+import { PluginsModal } from "./plugins-modal.ts";
 
 const tempDirs: string[] = [];
 
@@ -60,7 +67,7 @@ async function waitUntil(
 }
 
 describe("GafferHeader menu and layout", () => {
-  it("moves tagline after Gaffer title and makes Model (m), About (a), Help (h) clickable", async () => {
+  it("moves tagline after Gaffer title and makes Model (m), Plugins (p), About (a), Help (h) clickable", async () => {
     const setup = await createTestRenderer({ width: 120, height: 12 });
     const clicked: HeaderMenuAction[] = [];
     const header = new GafferHeader(setup.renderer, {
@@ -85,21 +92,25 @@ describe("GafferHeader menu and layout", () => {
 
       const menuRow = lines.findIndex((line) => line.includes("Model (m)"));
       expect(menuRow).toBe(titleRow + 1);
+      expect(lines[menuRow]!).toContain("Plugins (p)");
       expect(lines[menuRow]!).toContain("About (a)");
       expect(lines[menuRow]!).toContain("Help (h)");
 
       const modelCoords = findCoords(frame, "Model (m)");
+      const pluginsCoords = findCoords(frame, "Plugins (p)");
       const aboutCoords = findCoords(frame, "About (a)");
       const helpCoords = findCoords(frame, "Help (h)");
       expect(modelCoords).not.toBeNull();
+      expect(pluginsCoords).not.toBeNull();
       expect(aboutCoords).not.toBeNull();
       expect(helpCoords).not.toBeNull();
 
       await setup.mockMouse.click(modelCoords!.x, modelCoords!.y);
+      await setup.mockMouse.click(pluginsCoords!.x, pluginsCoords!.y);
       await setup.mockMouse.click(aboutCoords!.x, aboutCoords!.y);
       await setup.mockMouse.click(helpCoords!.x, helpCoords!.y);
 
-      expect(clicked).toEqual(["model", "about", "help"]);
+      expect(clicked).toEqual(["model", "plugins", "about", "help"]);
     } finally {
       await setup.dispose();
     }
@@ -111,6 +122,10 @@ describe("AboutModal and HelpModal", () => {
     const configDir = await createTempDir();
     const service = new ModelSelectionService({ configDir, env: {} });
     await service.initialize();
+    const pluginManager = createDefaultPluginManager({
+      store: service.store,
+    });
+    await pluginManager.initialize();
 
     const setup = await createTestRenderer({ width: 120, height: 34 });
     let closedCount = 0;
@@ -118,6 +133,7 @@ describe("AboutModal and HelpModal", () => {
     const about = new AboutModal(setup.renderer, {
       projectDir: "/tmp/video-project",
       modelState: service.getState(),
+      plugins: pluginManager.getStates(),
       onClose: () => {
         closedCount += 1;
       },
@@ -149,6 +165,7 @@ describe("AboutModal and HelpModal", () => {
       about.destroy();
 
       const help = new HelpModal(setup.renderer, {
+        plugins: pluginManager.getStates(),
         onClose: () => {
           closedCount += 1;
         },
@@ -164,16 +181,23 @@ describe("AboutModal and HelpModal", () => {
       const helpFrame = setup.captureCharFrame();
       expect(helpFrame).toContain("Help & Shortcuts");
       expect(helpFrame).toContain("Header & Global Shortcuts");
-      expect(helpFrame).toContain("Model Configuration Modal");
+      expect(helpFrame).toContain("Plugins Modal");
 
-      // Scroll down to verify lower sections (Working With Gaffer & Built-in Agent Tools)
+      // Scroll down to verify lower sections (Built-in Agent Tools & Enabled Plugin Tools)
+      for (let i = 0; i < 40; i += 1) {
+        setup.mockInput.pressArrow("down");
+      }
+      await setup.renderOnce();
+      const midHelpFrame = setup.captureCharFrame();
+      expect(midHelpFrame).toContain("Built-in Agent Tools");
+
       for (let i = 0; i < 30; i += 1) {
         setup.mockInput.pressArrow("down");
       }
       await setup.renderOnce();
-      const scrolledHelpFrame = setup.captureCharFrame();
-      expect(scrolledHelpFrame).toContain("Built-in Agent Tools");
-      expect(scrolledHelpFrame).toContain("ffmpeg_render");
+      const bottomHelpFrame = setup.captureCharFrame();
+      expect(bottomHelpFrame).toContain("Enabled Plugin Tools");
+      expect(bottomHelpFrame).toContain("ffmpeg_render");
 
       setup.mockInput.pressEscape();
       await waitUntil(() => closedCount === 2);
@@ -230,6 +254,11 @@ describe("ModelConfigModal split-panel interactive flow", () => {
             isTextModel: true,
           },
         ],
+      }),
+      discoverPingFn: async () => ({
+        running: false,
+        baseUrl: "http://127.0.0.1:8080",
+        models: [],
       }),
       fetchVercelModelsFn: async () => ({
         models: FALLBACK_VERCEL_MODELS,
@@ -412,6 +441,134 @@ describe("ModelConfigModal split-panel interactive flow", () => {
       expect(service.getState().config.mediaModels.map((m) => m.id)).toEqual([
         "bfl/flux-2-pro",
       ]);
+    } finally {
+      setup.renderer.keyInput.off("keypress", keyListener);
+      modal.destroy();
+      await setup.dispose();
+    }
+  });
+});
+
+describe("PluginsModal interactive lifecycle and tool selection", () => {
+  it("shows FFmpeg enabled by default, toggles plugins and individual tools, and persists changes", async () => {
+    const configDir = await createTempDir();
+    const manager = new PluginManager({
+      configDir,
+      env: {},
+      plugins: [
+        createFfmpegPlugin({
+          checkHealthFn: async () => ({
+            available: true,
+            version: "7.1",
+            detail: "ffmpeg & ffprobe ready (7.1)",
+          }),
+        }),
+      ],
+    });
+    await manager.initialize();
+
+    const registry = createCoreToolRegistry();
+    manager.syncToolRegistry(registry);
+    manager.onChange(() => manager.syncToolRegistry(registry));
+
+    expect(manager.isEnabled("ffmpeg")).toBe(true);
+    expect(registry.has("ffmpeg_render")).toBe(true);
+    expect(registry.has("ffmpeg_compress_image")).toBe(true);
+    expect(registry.has("probe_media")).toBe(true);
+
+    const setup = await createTestRenderer({ width: 132, height: 34 });
+    let closedCount = 0;
+
+    const modal = new PluginsModal(setup.renderer, {
+      manager,
+      onClose: () => {
+        closedCount += 1;
+      },
+    });
+    const keyListener = (key: Parameters<typeof modal.handleKey>[0]) => {
+      modal.handleKey(key);
+    };
+
+    try {
+      setup.renderer.root.add(modal.element);
+      setup.renderer.keyInput.on("keypress", keyListener);
+      modal.focus();
+
+      await waitUntil(
+        () => setup.captureCharFrame().includes("ready (7.1)"),
+        setup.renderOnce,
+      );
+
+      const initialFrame = setup.captureCharFrame();
+      expect(initialFrame).toContain("Plugins (1/1 enabled)");
+      expect(initialFrame).toContain("[✓] FFmpeg");
+      expect(initialFrame).toContain("[enabled]");
+      expect(initialFrame).toContain("Tool Selection (3/3 active)");
+      expect(initialFrame).toContain("ffmpeg_render");
+      expect(initialFrame).toContain("ffmpeg_compress_image");
+      expect(initialFrame).toContain("probe_media");
+
+      // Verify equal-width two-panel split
+      const leftPanel = modal.element.findDescendantById("plugins-left-panel");
+      const rightPanel = modal.element.findDescendantById(
+        "plugins-right-panel",
+      );
+      expect(leftPanel).toBeDefined();
+      expect(rightPanel).toBeDefined();
+      expect(
+        Math.abs(leftPanel!.width - rightPanel!.width),
+      ).toBeLessThanOrEqual(1);
+
+      // Disable FFmpeg via Enter
+      setup.mockInput.pressEnter();
+      await waitUntil(
+        () => setup.captureCharFrame().includes("[disabled]"),
+        setup.renderOnce,
+      );
+      expect(manager.isEnabled("ffmpeg")).toBe(false);
+      expect(registry.has("ffmpeg_render")).toBe(false);
+      expect(registry.has("ffmpeg_compress_image")).toBe(false);
+      expect(registry.has("probe_media")).toBe(false);
+
+      const savedDisabled = JSON.parse(
+        await readFile(manager.store!.configPath, "utf8"),
+      );
+      expect(savedDisabled.plugins.ffmpeg).toEqual({ enabled: false });
+
+      // Re-enable FFmpeg via Enter
+      setup.mockInput.pressEnter();
+      await waitUntil(
+        () => setup.captureCharFrame().includes("[enabled]"),
+        setup.renderOnce,
+      );
+      expect(manager.isEnabled("ffmpeg")).toBe(true);
+      expect(registry.has("ffmpeg_render")).toBe(true);
+      expect(registry.has("probe_media")).toBe(true);
+
+      // Tab into Tool Selection (right panel), toggle ffmpeg_render off
+      setup.mockInput.pressTab();
+      await setup.renderOnce();
+      setup.mockInput.pressEnter();
+      await waitUntil(
+        () => setup.captureCharFrame().includes("Tool Selection (2/3 active)"),
+        setup.renderOnce,
+      );
+      expect(registry.has("ffmpeg_render")).toBe(false);
+      expect(registry.has("ffmpeg_compress_image")).toBe(true);
+      expect(registry.has("probe_media")).toBe(true);
+
+      const savedToolToggle = JSON.parse(
+        await readFile(manager.store!.configPath, "utf8"),
+      );
+      expect(savedToolToggle.plugins.ffmpeg).toEqual({
+        enabled: true,
+        disabledTools: ["ffmpeg_render"],
+      });
+
+      // Close via Esc
+      setup.mockInput.pressEscape();
+      await waitUntil(() => closedCount === 1);
+      expect(closedCount).toBe(1);
     } finally {
       setup.renderer.keyInput.off("keypress", keyListener);
       modal.destroy();

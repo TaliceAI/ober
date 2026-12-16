@@ -10,6 +10,7 @@ import {
   type RenderContext,
 } from "@opentui/core";
 import type { ModelSelectionState } from "../models/selection-service.ts";
+import type { PluginState } from "../plugins/types.ts";
 import { ModalDialog } from "./modal.ts";
 import { theme } from "./theme.ts";
 
@@ -24,6 +25,7 @@ export interface AboutModalOptions {
   version?: string;
   projectDir: string;
   modelState: ModelSelectionState;
+  plugins?: readonly PluginState[];
   onClose: () => void;
 }
 
@@ -99,7 +101,7 @@ export class AboutModal implements ActiveModalController {
 
     addSection("Overview", [
       "Talice Gaffer is a CLI-first AI agent harness built for Talice AI to autonomously plan, produce, and assemble media projects end to end.",
-      "Its primary focus is video production, combining programmatic rendering (FFmpeg, scripting, compositing) with local and cloud generative AI models across video, image, audio, and text.",
+      "Its primary focus is video production, combining local execution plugins and programmatic scripting with local and cloud generative AI models across video, image, audio, and text.",
     ]);
 
     const mediaSummary =
@@ -109,6 +111,17 @@ export class AboutModal implements ActiveModalController {
             .join(" · ")
         : "None configured yet (open Model (m) to add)";
 
+    const enabledPlugins = (options.plugins ?? []).filter((p) => p.enabled);
+    const pluginsSummary =
+      enabledPlugins.length > 0
+        ? enabledPlugins
+            .map((p) => {
+              const activeTools = p.tools.filter((t) => t.enabled).length;
+              return `${p.plugin.name} (${activeTools} tool${activeTools === 1 ? "" : "s"})`;
+            })
+            .join(" · ")
+        : "None enabled (open Plugins (p) to enable)";
+
     const vercelStatus = modelState.vercelConfigured
       ? `Configured (${modelState.vercelKeyMasked}${modelState.vercelKeySource === "env" ? " via env" : " in auth.json"})`
       : "Not configured";
@@ -117,6 +130,7 @@ export class AboutModal implements ActiveModalController {
       `• Harness LLM:     ${modelState.config.harnessModel.provider} · ${modelState.config.harnessModel.model}`,
       `• Vercel Gateway:  ${vercelStatus}`,
       `• Media Models:    ${mediaSummary}`,
+      `• Local Plugins:   ${pluginsSummary}`,
       `• Config File:     ${modelState.configPath}`,
       `• Auth File:       ${modelState.authPath}`,
       `• Project Folder:  ${options.projectDir}`,
@@ -173,6 +187,7 @@ export class AboutModal implements ActiveModalController {
 }
 
 export interface HelpModalOptions {
+  plugins?: readonly PluginState[];
   onClose: () => void;
 }
 
@@ -237,15 +252,32 @@ export class HelpModal implements ActiveModalController {
     };
 
     addSection("Header & Global Shortcuts", [
-      ["Click header menu", "Open Model (m), About (a), or Help (h) anytime"],
       [
-        "Alt+m / Alt+a / Alt+h",
-        "Open Model, About, or Help directly while typing",
+        "Click header menu",
+        "Open Model (m), Plugins (p), About (a), or Help (h) anytime",
       ],
-      ["Esc (in prompt)", "Leave prompt focus so single keys m / a / h work"],
+      [
+        "Alt+m/p/a/h",
+        "Open Model, Plugins, About, or Help directly while typing",
+      ],
+      [
+        "Esc (in prompt)",
+        "Leave prompt focus so single keys m / p / a / h work",
+      ],
       ["i / Enter (blurred)", "Return focus to the Prompt Input box"],
       ["Alt/Ctrl+Enter, Ctrl+S", "Submit your prompt to Talice Gaffer"],
       ["Ctrl+C", "Quit Gaffer and flush the session log"],
+    ]);
+
+    addSection("Plugins Modal", [
+      ["Tab", "Switch between Plugins list (left) and Tool Selection (right)"],
+      ["↑ / ↓", "Navigate plugins or individual tools inside a plugin"],
+      [
+        "Space / Enter / Click",
+        "Enable or disable a plugin or toggle an individual plugin tool",
+      ],
+      ["r", "Re-check local plugin backend availability"],
+      ["Esc / q", "Close the Plugins modal dialog"],
     ]);
 
     addSection("Model Configuration Modal", [
@@ -304,24 +336,51 @@ export class HelpModal implements ActiveModalController {
         "run_command",
         "Run project commands safely within workspace guardrails",
       ],
-      ["probe_media", "Inspect media streams, resolution, fps, and durations"],
       [
         "get_configured_models",
-        "Inspect configured LLM, gateway status, and media models",
+        "Inspect configured LLM, gateways, media models, and enabled plugins",
       ],
       [
         "generate_media",
         "Generate images, videos, speech audio, or transcriptions via gateway",
       ],
       [
-        "ffmpeg_render",
-        "Execute programmatic FFmpeg video/audio rendering pipelines",
-      ],
-      [
         "ask_question",
         "Prompt you for structured choices or open text answers",
       ],
+      [
+        "request_plan_approval",
+        "Ask for approval on PLAN.md before executing mutating work",
+      ],
+      [
+        "update_plan_tasks",
+        "Tick or untick PLAN.md checklist items as tasks complete",
+      ],
     ]);
+
+    const enabledPluginTools: Array<[string, string]> = [];
+    for (const state of options.plugins ?? []) {
+      if (!state.enabled) continue;
+      for (const tool of state.tools) {
+        if (!tool.enabled) continue;
+        enabledPluginTools.push([
+          tool.definition.name,
+          `[${state.plugin.name}] ${tool.definition.description}`,
+        ]);
+      }
+    }
+
+    addSection(
+      "Enabled Plugin Tools",
+      enabledPluginTools.length > 0
+        ? enabledPluginTools
+        : [
+            [
+              "Plugins (p)",
+              "Enable local execution plugins in the Plugins modal to expose their tools to the LLM",
+            ],
+          ],
+    );
 
     this.modal.body.add(this.scrollBox);
   }

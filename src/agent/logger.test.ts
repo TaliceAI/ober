@@ -97,6 +97,7 @@ describe("SessionLogger integration in AgentLoop", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["write_file"] },
     });
 
     expect(loop.logger).toBeDefined();

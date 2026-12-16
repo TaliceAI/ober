@@ -4,25 +4,39 @@ import {
   type PrepareContextResult,
   type ToolDescriptorLike,
 } from "../context/index.ts";
+import type { LlmDebugLogger } from "../llm-debug-logger.ts";
 import type { SessionLogger } from "../logger.ts";
-import type { AgentMemory } from "../memory.ts";
-import type { AgentEvent, ModelProvider, ModelResponse } from "../types.ts";
+import { createMessage, type AgentMemory } from "../memory.ts";
+import type {
+  AgentEvent,
+  AgentMessage,
+  ModelProvider,
+  ModelResponse,
+} from "../types.ts";
 import { errorMessage } from "../util.ts";
+
+export const DEFAULT_MAX_EMPTY_RESPONSE_RETRIES = 2;
 
 export interface ModelInvokerDeps {
   provider: () => ModelProvider;
   context: () => ContextManager;
   memory: AgentMemory;
   logger?: SessionLogger;
+  llmDebugLogger?: LlmDebugLogger;
   emit: (event: AgentEvent) => void;
   maxCompactionRetries: number;
+  maxEmptyResponseRetries?: number;
 }
 
 export interface InvokeModelParams {
+  turn?: number;
   step: number;
+  userPrompt?: string;
   systemPrompt: string;
   tools: ToolDescriptorLike[];
   signal?: AbortSignal;
+  /** Optional recovery prompt appended transiently if the provider returns an empty stop response. */
+  buildEmptyResponseHint?: (response: ModelResponse, attempt: number) => string;
 }
 
 /** Shrink ratios applied to the current size when retrying after a failure. */
@@ -31,16 +45,30 @@ const TRUNCATION_SHRINK_RATIO = 0.55;
 
 /**
  * Calls the model with a context-budgeted request. Compacts proactively when
- * over threshold, and retries with harder compaction when the provider reports
- * a context overflow or truncates the response (`doneReason: "length"`).
+ * over threshold, retries with harder compaction on context overflow or
+ * truncation (`doneReason: "length"`), and retries transiently when a provider
+ * returns an empty `stop` response (e.g. after dropping a malformed or
+ * undeclared tool call).
  */
 export class ModelInvoker {
-  constructor(private readonly deps: ModelInvokerDeps) {}
+  private readonly maxEmptyResponseRetries: number;
+
+  constructor(private readonly deps: ModelInvokerDeps) {
+    this.maxEmptyResponseRetries = Math.max(
+      0,
+      deps.maxEmptyResponseRetries ?? DEFAULT_MAX_EMPTY_RESPONSE_RETRIES,
+    );
+  }
 
   async invoke(params: InvokeModelParams): Promise<ModelResponse> {
     const { step, systemPrompt, tools, signal } = params;
-    const { logger } = this.deps;
+    const turn = params.turn ?? 1;
+    const userPrompt = params.userPrompt ?? "";
+    const { logger, llmDebugLogger } = this.deps;
     let retries = 0;
+    let emptyRetries = 0;
+    let transientRecoveryMessage: AgentMessage | undefined;
+    let committedPrepared: PrepareContextResult | undefined;
     let prepared = this.deps.context().prepareRequest({
       systemPrompt,
       tools,
@@ -48,27 +76,70 @@ export class ModelInvoker {
     });
 
     while (true) {
-      this.commitCompaction(step, prepared, retries > 0);
+      if (prepared !== committedPrepared) {
+        this.commitCompaction(step, prepared, retries > 0);
+        committedPrepared = prepared;
+      }
+
+      const requestMessages = transientRecoveryMessage
+        ? [...prepared.messages, transientRecoveryMessage]
+        : prepared.messages;
 
       const provider = this.deps.provider();
       const llmStart = performance.now();
       logger?.debug("llm:request", {
         step,
         provider: provider.name,
-        messageCount: prepared.messages.length,
+        messageCount: requestMessages.length,
         estimatedInputTokens: prepared.afterTokens,
         maxInputTokens: prepared.budget.maxInputTokens,
         contextWindow: prepared.budget.contextWindow,
         compacted: prepared.compacted,
         ...(retries > 0 ? { compactionRetry: retries } : {}),
+        ...(emptyRetries > 0 ? { emptyResponseRetry: emptyRetries } : {}),
         tools: tools.map((tool) => tool.name),
+      });
+
+      const buildContextSnapshot = () => ({
+        compacted: prepared.compacted,
+        historyCompacted: prepared.historyCompacted,
+        beforeTokens: prepared.beforeTokens,
+        afterTokens: prepared.afterTokens,
+        rawEstimatedAfterTokens: prepared.rawEstimatedAfterTokens,
+        messagesBefore: prepared.messagesBefore,
+        messagesAfter: requestMessages.length,
+        budget: prepared.budget,
+        systemPrompt: prepared.systemPrompt,
+        tools,
+        messages: requestMessages,
       });
 
       let response: ModelResponse;
       try {
-        response = await this.generate(provider, prepared, tools, signal);
+        response = await this.generate(
+          provider,
+          prepared.systemPrompt,
+          requestMessages,
+          tools,
+          signal,
+        );
       } catch (err) {
-        const retry = isContextOverflowError(err)
+        const overflow = isContextOverflowError(err);
+        llmDebugLogger?.logLlmCall({
+          turn,
+          step,
+          compactionRetry: retries,
+          provider: provider.name,
+          userPrompt,
+          durationMs: Math.round(performance.now() - llmStart),
+          context: buildContextSnapshot(),
+          error: {
+            message: errorMessage(err),
+            isContextOverflow: overflow,
+          },
+        });
+
+        const retry = overflow
           ? this.prepareRetry(
               retries,
               prepared.afterTokens,
@@ -89,6 +160,8 @@ export class ModelInvoker {
         continue;
       }
 
+      const durationMs = Math.round(performance.now() - llmStart);
+
       this.deps
         .context()
         .recordActualInputTokens(
@@ -96,10 +169,30 @@ export class ModelInvoker {
           response.usage?.inputTokens,
         );
 
+      llmDebugLogger?.logLlmCall({
+        turn,
+        step,
+        compactionRetry: retries,
+        provider: provider.name,
+        userPrompt,
+        durationMs,
+        context: buildContextSnapshot(),
+        response: {
+          text: response.text ?? "",
+          ...(response.thinking !== undefined
+            ? { thinking: response.thinking }
+            : {}),
+          toolCalls: response.toolCalls ?? [],
+          done: response.done,
+          doneReason: response.doneReason,
+          usage: response.usage,
+        },
+      });
+
       logger?.debug("llm:response", {
         step,
         provider: provider.name,
-        durationMs: Math.round(performance.now() - llmStart),
+        durationMs,
         done: response.done,
         doneReason: response.doneReason,
         thinkingChars: response.thinking?.length ?? 0,
@@ -133,20 +226,43 @@ export class ModelInvoker {
         }
       }
 
+      const emptyStop =
+        (response.toolCalls ?? []).length === 0 &&
+        !response.text?.trim() &&
+        response.done !== false &&
+        response.doneReason !== "length";
+      if (emptyStop && emptyRetries < this.maxEmptyResponseRetries) {
+        emptyRetries += 1;
+        const hint =
+          params.buildEmptyResponseHint?.(response, emptyRetries) ??
+          "Your previous response contained no text and no valid tool call. Please retry with a valid JSON tool call or a concise text reply.";
+        transientRecoveryMessage = createMessage("user", hint);
+        logger?.warn("llm:empty_response_retry", {
+          step,
+          retry: emptyRetries,
+          doneReason: response.doneReason,
+          inputTokens: response.usage?.inputTokens,
+          outputTokens: response.usage?.outputTokens,
+          thinkingChars: response.thinking?.length ?? 0,
+        });
+        continue;
+      }
+
       return response;
     }
   }
 
   private generate(
     provider: ModelProvider,
-    prepared: PrepareContextResult,
+    systemPrompt: string,
+    messages: AgentMessage[],
     tools: ToolDescriptorLike[],
     signal?: AbortSignal,
   ): Promise<ModelResponse> {
     let streamedText = "";
     return provider.generate({
-      messages: prepared.messages,
-      systemPrompt: prepared.systemPrompt,
+      messages,
+      systemPrompt,
       tools,
       signal,
       onToken: (delta) => {

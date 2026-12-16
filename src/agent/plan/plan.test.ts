@@ -173,6 +173,7 @@ describe("PLAN.md immutability guardrail in AgentLoop", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["write_file"] },
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -508,6 +509,14 @@ describe("Interactive plan approval gate & user-requested plan revisions", () =>
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: {
+        initialTools: [
+          "write_file",
+          "run_command",
+          "request_plan_approval",
+          "update_plan_tasks",
+        ],
+      },
       logger: false,
       askQuestion: async (req) => {
         const next = approvalAnswers[approvalIdx++] ?? {

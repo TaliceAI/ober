@@ -1,8 +1,12 @@
 import { resolve } from "node:path";
 import { ContextManager, type ContextPolicy } from "./context/index.ts";
 import { Guardrails } from "./guardrails/index.ts";
+import { LlmDebugLogger } from "./llm-debug-logger.ts";
 import { SessionLogger } from "./logger.ts";
-import { ModelInvoker } from "./loop/model-invoker.ts";
+import {
+  DEFAULT_MAX_EMPTY_RESPONSE_RETRIES,
+  ModelInvoker,
+} from "./loop/model-invoker.ts";
 import {
   createPlanWriteInspector,
   registerProjectRules,
@@ -16,6 +20,7 @@ import {
 import { DEFAULT_SYSTEM_PROMPT } from "./prompts/index.ts";
 import {
   ToolRegistry,
+  type AgentTool,
   type MediaRuntimeAccess,
   type PluginRuntimeAccess,
 } from "./tools.ts";
@@ -26,6 +31,7 @@ import type {
   ModelResponse,
   PlanApprovalStatus,
 } from "./types.ts";
+import { ToolWorkbench, type ToolWorkbenchOptions } from "./workbench.ts";
 
 export type AgentEventListener = (event: AgentEvent) => void;
 
@@ -51,6 +57,12 @@ export interface AgentLoopConfig {
   memory?: AgentMemory;
   guardrails?: Guardrails;
   logger?: SessionLogger | false;
+  /**
+   * Dedicated debug logger that records ONLY LLM calls with full context and
+   * user prompt to `ses_[hash].llm-debug.jsonl`. Enabled by default whenever
+   * `logger` is not `false`.
+   */
+  llmDebugLogger?: LlmDebugLogger | boolean;
   logDir?: string;
   askQuestion?: AskQuestionHandler;
   mediaRuntime?: MediaRuntimeAccess;
@@ -62,6 +74,18 @@ export interface AgentLoopConfig {
    * Defaults to true whenever an interactive `askQuestion` handler is configured.
    */
   requirePlanApproval?: boolean;
+  /**
+   * Maximum retries when a provider returns an empty `stop` response with no
+   * text or tool calls (e.g. after silently dropping an undeclared or malformed
+   * tool call). Defaults to 2.
+   */
+  maxEmptyResponseRetries?: number;
+  /**
+   * On-demand workbench tool loading configuration. Enabled by default so only
+   * `search` is sent initially; tools (and `dispose`) are loaded/unloaded on
+   * demand. Pass `false` to send all tool schemas eagerly.
+   */
+  workbench?: boolean | ToolWorkbenchOptions;
 }
 
 export interface RunTurnResult {
@@ -74,9 +98,11 @@ export interface RunTurnResult {
 export class AgentLoop {
   readonly projectDir: string;
   readonly tools: ToolRegistry;
+  readonly workbench: ToolWorkbench;
   readonly memory: AgentMemory;
   readonly guardrails: Guardrails;
   readonly logger?: SessionLogger;
+  readonly llmDebugLogger?: LlmDebugLogger;
 
   private _provider: ModelProvider;
   private _context: ContextManager;
@@ -93,6 +119,7 @@ export class AgentLoop {
   private mediaRuntime?: MediaRuntimeAccess;
   private pluginRuntime?: PluginRuntimeAccess;
   private unsubscribePlugins?: () => void;
+  private turnCount = 0;
   private spentUsd = 0;
 
   constructor(config: AgentLoopConfig) {
@@ -128,6 +155,19 @@ export class AgentLoop {
             logDir: config.logDir,
           }));
 
+    this.llmDebugLogger =
+      config.llmDebugLogger === false
+        ? undefined
+        : config.llmDebugLogger instanceof LlmDebugLogger
+          ? config.llmDebugLogger
+          : config.llmDebugLogger === true || config.logger !== false
+            ? new LlmDebugLogger({
+                sessionId: this.memory.sessionId,
+                projectDir: this.projectDir,
+                logDir: config.logDir,
+              })
+            : undefined;
+
     this.planWorkflow = new PlanWorkflowController({
       requireApproval: () =>
         this.configuredRequirePlanApproval ?? Boolean(this.askQuestionHandler),
@@ -146,22 +186,40 @@ export class AgentLoop {
     });
 
     const emit = (event: AgentEvent) => this.emit(event);
+    // Sync initial plugin tools before creating the workbench so initialTools can include plugin tools.
+    config.pluginRuntime?.syncToolRegistry(this.tools);
+    this.workbench = new ToolWorkbench({
+      registry: this.tools,
+      options: config.workbench,
+      isToolAllowed: (name) => this.guardrails.isToolAllowed(name),
+      getEnabledPlugins: () => this.pluginRuntime?.getEnabledPlugins() ?? [],
+      onChange: (change) => {
+        this.logger?.debug("workbench:changed", { ...change });
+        this.emit({ type: "workbench:changed", ...change });
+      },
+    });
     this.modelInvoker = new ModelInvoker({
       provider: () => this._provider,
       context: () => this._context,
       memory: this.memory,
       logger: this.logger,
+      llmDebugLogger: this.llmDebugLogger,
       emit,
       maxCompactionRetries: Math.max(
         0,
         config.contextPolicy?.maxCompactionRetries ??
           DEFAULT_MAX_COMPACTION_RETRIES,
       ),
+      maxEmptyResponseRetries: Math.max(
+        0,
+        config.maxEmptyResponseRetries ?? DEFAULT_MAX_EMPTY_RESPONSE_RETRIES,
+      ),
     });
     this.toolExecutor = new ToolExecutor({
       projectDir: this.projectDir,
       sessionId: this.memory.sessionId,
       tools: this.tools,
+      workbench: this.workbench,
       guardrails: this.guardrails,
       memory: this.memory,
       planWorkflow: this.planWorkflow,
@@ -178,12 +236,17 @@ export class AgentLoop {
       this.setPluginRuntime(config.pluginRuntime);
     }
 
+    const catalog = this.workbench.getCatalog();
     this.logger?.info("session:start", {
       sessionId: this.memory.sessionId,
       projectDir: this.projectDir,
       provider: this._provider.name,
       contextWindow: budget.contextWindow,
       maxInputTokens: budget.maxInputTokens,
+      workbenchEnabled: this.workbench.enabled,
+      loadedTools: this.workbench.getLoadedTools(),
+      coreTools: catalog.core,
+      pluginTools: catalog.allPluginTools,
       tools: this.tools.list().map((tool) => tool.name),
       plugins: this.pluginRuntime
         ?.getEnabledPlugins()
@@ -201,6 +264,11 @@ export class AgentLoop {
 
   get planStatus(): PlanApprovalStatus {
     return this.planWorkflow.status;
+  }
+
+  /** Looks up any executable tool, including built-in search/dispose tools. */
+  getTool(name: string): AgentTool | undefined {
+    return this.workbench.getMetaTool(name) ?? this.tools.get(name);
   }
 
   setProvider(provider: ModelProvider): void {
@@ -227,6 +295,7 @@ export class AgentLoop {
   close(reason?: string): void {
     this.unsubscribePlugins?.();
     this.unsubscribePlugins = undefined;
+    this.llmDebugLogger?.close();
     this.logger?.close(reason);
   }
 
@@ -245,14 +314,17 @@ export class AgentLoop {
     if (!runtime) return;
 
     runtime.syncToolRegistry(this.tools);
+    this.workbench.pruneUnavailable();
     this.unsubscribePlugins = runtime.onChange?.(() => {
       runtime.syncToolRegistry(this.tools);
+      this.workbench.pruneUnavailable();
       this.logger?.info("plugins:changed", {
         plugins: runtime.getEnabledPlugins().map((plugin) => ({
           id: plugin.id,
           tools: plugin.tools.map((tool) => tool.name),
         })),
         tools: this.tools.list().map((tool) => tool.name),
+        loadedTools: this.workbench.getLoadedTools(),
       });
     });
   }
@@ -273,7 +345,12 @@ export class AgentLoop {
 
     const userMessage = this.memory.addMessage("user", userPrompt);
     this.emit({ type: "message", message: userMessage });
+    if (this.workbench.resetOnTurn) {
+      this.workbench.clear();
+    }
     this.toolExecutor.startTurn();
+    this.turnCount += 1;
+    const currentTurn = this.turnCount;
 
     const maxSteps = this.guardrails.maxStepsPerTurn;
     let finalText = "";
@@ -283,10 +360,16 @@ export class AgentLoop {
 
       try {
         const response = await this.modelInvoker.invoke({
+          turn: currentTurn,
           step,
+          userPrompt,
           systemPrompt: await this.composeSystemPrompt(),
-          tools: this.tools.toModelDescriptors(),
+          tools: this.workbench.toModelDescriptors(),
           signal: options?.signal,
+          buildEmptyResponseHint: (emptyResponse) =>
+            this.workbench.buildEmptyResponseRecoveryHint(
+              emptyResponse.thinking,
+            ),
         });
 
         const budgetBlocked = this.checkCostBudget(step, response, finalText);
@@ -371,8 +454,13 @@ export class AgentLoop {
     const modelsSection = await this.describeConfiguredModels();
     if (modelsSection) sections.push(modelsSection);
 
-    const pluginsSection = this.describeEnabledPlugins();
-    if (pluginsSection) sections.push(pluginsSection);
+    if (this.workbench.enabled) {
+      const workbenchSection = this.workbench.formatSystemPromptSection();
+      if (workbenchSection) sections.push(workbenchSection);
+    } else {
+      const pluginsSection = this.describeEnabledPlugins();
+      if (pluginsSection) sections.push(pluginsSection);
+    }
 
     return sections.join("\n\n");
   }

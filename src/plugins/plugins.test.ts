@@ -155,15 +155,35 @@ describe("Plugin protocol, streaming, and lifecycle", () => {
       name: "mock-provider",
       async generate(input): Promise<ModelResponse> {
         step += 1;
-        expect(input.systemPrompt).toContain("Enabled plugins:");
-        expect(input.systemPrompt).toContain("Mock Local Plugin");
         expect(input.systemPrompt).toContain(
-          "Streamable local test plugin providing synthetic processing tools.",
+          "Plugin tools: mock_render, mock_inspect",
         );
-        expect(input.tools.map((t) => t.name)).toContain("mock_render");
-        expect(input.tools.map((t) => t.name)).toContain("mock_inspect");
 
         if (step === 1) {
+          expect(input.tools.map((t) => t.name)).toEqual(["search"]);
+          return {
+            text: "",
+            done: false,
+            toolCalls: [
+              {
+                id: "tc_wb_search",
+                name: "search",
+                args: { tools: ["mock_render"] },
+              },
+            ],
+          };
+        }
+        if (step === 2) {
+          expect(input.tools.map((t) => t.name)).toEqual([
+            "search",
+            "dispose",
+            "mock_render",
+          ]);
+          const searchMsg = input.messages.at(-1)?.content ?? "";
+          expect(searchMsg).toContain("Mock Local Plugin");
+          expect(searchMsg).toContain(
+            "Streamable local test plugin providing synthetic processing tools.",
+          );
           return {
             text: "",
             done: false,
@@ -275,34 +295,40 @@ describe("Plugin protocol, streaming, and lifecycle", () => {
       logger: false,
     });
 
-    // Turn 1: plugin disabled -> neither description nor tools in context
+    // Turn 1: plugin disabled -> plugin tools absent from catalog & workbench
     await loop.runTurn("Check tools while disabled.");
-    expect(observedPrompts[0]).not.toContain("Mock Local Plugin");
-    expect(observedToolSets[0]).not.toContain("mock_render");
-    expect(observedToolSets[0]).not.toContain("mock_inspect");
+    expect(observedPrompts[0]).not.toContain("Plugin tools:");
+    expect(observedPrompts[0]).not.toContain("mock_render");
+    expect(observedPrompts[0]).not.toContain("mock_inspect");
+    expect(observedToolSets[0]).toEqual(["search"]);
     expect(enableCalls).toBe(0);
 
-    // Enable plugin live -> tools & description immediately exposed
+    // Enable plugin live -> tools appear in Plugin tools catalog and can be loaded onto workbench
     await manager.setPluginEnabled("mock-local", true);
     expect(enableCalls).toBe(1);
+    loop.workbench.load(["mock_render", "mock_inspect"]);
     await loop.runTurn("Check tools after enable.");
-    expect(observedPrompts[1]).toContain("Mock Local Plugin");
+    expect(observedPrompts[1]).toContain(
+      "Plugin tools: mock_render, mock_inspect",
+    );
     expect(observedToolSets[1]).toContain("mock_render");
     expect(observedToolSets[1]).toContain("mock_inspect");
 
-    // Disable a single tool within the plugin
+    // Disable a single tool within the plugin -> pruned from both catalog and active workbench
     await manager.setToolEnabled("mock-local", "mock_inspect", false);
     await loop.runTurn("Check tools after deselecting one tool.");
+    expect(observedPrompts[2]).toContain("Plugin tools: mock_render");
+    expect(observedPrompts[2]).not.toContain("mock_inspect");
     expect(observedToolSets[2]).toContain("mock_render");
     expect(observedToolSets[2]).not.toContain("mock_inspect");
 
-    // Disable plugin live -> tools & description removed
+    // Disable plugin live -> pruned from catalog and active workbench
     await manager.setPluginEnabled("mock-local", false);
     expect(disableCalls).toBe(1);
     await loop.runTurn("Check tools after disable.");
-    expect(observedPrompts[3]).not.toContain("Mock Local Plugin");
-    expect(observedToolSets[3]).not.toContain("mock_render");
-    expect(observedToolSets[3]).not.toContain("mock_inspect");
+    expect(observedPrompts[3]).not.toContain("Plugin tools:");
+    expect(observedPrompts[3]).not.toContain("mock_render");
+    expect(observedToolSets[3]).toEqual(["search"]);
 
     loop.close("test-end");
   });
@@ -374,6 +400,7 @@ describe("Plugin protocol, streaming, and lifecycle", () => {
       projectDir,
       tools: createCoreToolRegistry(),
       pluginRuntime: manager.getPluginRuntimeAccess(),
+      workbench: { initialTools: ["mock_inspect", "mock_render"] },
       requirePlanApproval: true,
       logger: false,
     });

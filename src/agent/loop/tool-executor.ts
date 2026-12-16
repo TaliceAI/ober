@@ -21,12 +21,14 @@ import type {
   ToolResult,
 } from "../types.ts";
 import { stableStringify } from "../util.ts";
+import type { ToolWorkbench } from "../workbench.ts";
 import type { PlanWriteInspector } from "./project-rules.ts";
 
 export interface ToolExecutorDeps {
   projectDir: string;
   sessionId: string;
   tools: ToolRegistry;
+  workbench: ToolWorkbench;
   guardrails: Guardrails;
   memory: AgentMemory;
   planWorkflow: PlanWorkflowController;
@@ -113,7 +115,17 @@ export class ToolExecutor {
     call: ToolCall,
     signal?: AbortSignal,
   ): Promise<AgentMessage> {
-    const { logger, emit } = this.deps;
+    const { logger, emit, workbench } = this.deps;
+
+    if (workbench.shouldBlockUnloaded(call.name)) {
+      const error = workbench.unloadedToolError(call.name);
+      logger?.warn("workbench:unloaded_call", {
+        step,
+        toolCallId: call.id,
+        toolName: call.name,
+      });
+      return toolMessage(call, JSON.stringify({ ok: false, error }));
+    }
 
     const blockedReason = await this.checkGuardrails(step, call);
     if (blockedReason !== undefined) {
@@ -123,8 +135,11 @@ export class ToolExecutor {
       );
     }
 
+    const isWorkbenchCall = workbench.isWorkbenchTool(call.name);
     // Inspect before executing: plan status depends on the pre-write content.
-    const planWrite = await this.deps.inspectPlanWrite(call);
+    const planWrite = isWorkbenchCall
+      ? { isPlan: false, existing: null }
+      : await this.deps.inspectPlanWrite(call);
 
     logger?.debug("tool:call", {
       step,
@@ -134,10 +149,10 @@ export class ToolExecutor {
     });
     emit({ type: "tool:start", call });
 
-    const result = await this.deps.tools.execute(
-      call,
-      this.createToolContext(step, call, signal),
-    );
+    const ctx = this.createToolContext(step, call, signal);
+    const result = isWorkbenchCall
+      ? await workbench.execute(call, ctx)
+      : await this.deps.tools.execute(call, ctx);
 
     logger?.debug("tool:result", {
       step,
@@ -150,16 +165,17 @@ export class ToolExecutor {
     });
     emit({ type: "tool:end", result });
 
-    if (result.ok) {
+    if (!isWorkbenchCall && result.ok) {
       this.afterSuccess(call, planWrite);
     }
 
+    const finalResult = isWorkbenchCall
+      ? result
+      : this.annotateDuplicateRead(call, result);
+
     return toolMessage(
       call,
-      serializeToolResult(
-        this.annotateDuplicateRead(call, result),
-        this.deps.maxToolResultChars(),
-      ),
+      serializeToolResult(finalResult, this.deps.maxToolResultChars()),
     );
   }
 
@@ -198,6 +214,7 @@ export class ToolExecutor {
       mediaRuntime: this.deps.mediaRuntime(),
       pluginRuntime: this.deps.pluginRuntime(),
       planControl: this.deps.planWorkflow,
+      workbench: this.deps.workbench,
       onOutput: ({ stream, chunk }) => {
         if (!chunk) return;
         this.deps.emit({

@@ -312,6 +312,7 @@ describe("AgentLoop multi-step tool execution", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["write_file", "read_file"] },
     });
 
     const result = await loop.runTurn("Create and verify a storyboard file.");
@@ -403,6 +404,7 @@ describe("AgentLoop multi-step tool execution", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["write_file"] },
     });
     loop.onEvent((event) => events.push(event));
 
@@ -453,6 +455,7 @@ describe("AgentLoop multi-step tool execution", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["run_command"] },
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -613,6 +616,7 @@ describe("AgentLoop multi-step tool execution", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["run_command"] },
       logger: false,
       maxToolResultChars: 1000,
     });
@@ -701,6 +705,7 @@ describe("AgentLoop multi-step tool execution", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["ask_question", "list_files"] },
       logger: false,
       requirePlanApproval: false,
       askQuestion: async (req) => ({
@@ -731,10 +736,10 @@ describe("AgentLoop multi-step tool execution", () => {
 
     const provider: ModelProvider = {
       name: "small-window-provider",
-      // Small, but must still fit the default tool schemas (~3.3K estimated
-      // tokens), which compaction cannot shrink.
-      contextWindow: 6_144,
-      maxOutputTokens: 700,
+      // Small local-model window; with workbench loading only run_command,
+      // compaction triggers cleanly as large batch outputs accumulate.
+      contextWindow: 3_584,
+      maxOutputTokens: 512,
       async generate(input): Promise<ModelResponse> {
         callCount += 1;
         const approxChars =
@@ -779,6 +784,7 @@ describe("AgentLoop multi-step tool execution", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["run_command"] },
       logger: false,
       maxToolResultChars: 2_000,
     });
@@ -866,6 +872,7 @@ describe("AgentLoop multi-step tool execution", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["run_command"] },
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -922,6 +929,7 @@ describe("AgentLoop multi-step tool execution", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["run_command"] },
       logger: false,
     });
     loop.onEvent((event) => events.push(event));
@@ -983,6 +991,7 @@ describe("AgentLoop message identity", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["list_files"] },
       logger: false,
     });
     const emittedIds: string[] = [];

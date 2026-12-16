@@ -622,6 +622,7 @@ describe("generate_media tool", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["generate_media"] },
       mediaRuntime: createMockMediaRuntime({ apiKey: "vck_test_123" }),
       logger: false,
     });

@@ -203,6 +203,7 @@ describe("ask_question tool", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["ask_question"] },
       askQuestion: async (request) => ({
         questionId: request.id,
         type: request.type,

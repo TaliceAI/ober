@@ -10,7 +10,7 @@ import {
   type PlanWorkflowController,
   type PlanWriteInspection,
 } from "../plan/index.ts";
-import type { ToolRegistry } from "../tools.ts";
+import { isWorkbenchToolName, type ToolRegistry } from "../tools.ts";
 import type { ToolCall } from "../types.ts";
 import { errorMessage } from "../util.ts";
 
@@ -102,7 +102,9 @@ export function registerProjectRules(
   guardrails.addToolRule({
     name: "plan-approval-gate",
     check: async (call) => {
-      if (!planWorkflow.requiresApproval) return ALLOWED;
+      if (!planWorkflow.requiresApproval || isWorkbenchToolName(call.name)) {
+        return ALLOWED;
+      }
       const plan = await deps.inspectPlanWrite(call);
       return planWorkflow.checkToolExecution({
         toolName: call.name,

@@ -286,6 +286,7 @@ describe("command-guard rm boundary", () => {
       provider,
       projectDir,
       tools: createCoreToolRegistry(),
+      workbench: { initialTools: ["run_command"] },
     });
     loop.onEvent((event) => events.push(event));
 

@@ -138,6 +138,7 @@ export class AboutModal implements ActiveModalController {
 
     addSection("Architecture & Guardrails", [
       "• Project Sandbox: File writes and destructive rm commands are strictly confined inside the active project directory.",
+      "• Tool Workbench: Only `search` is loaded by default; the model searches/loads core and plugin tools on demand and uses `dispose` to put them back to keep context small.",
       "• Multi-Step Agent Loop: Supports tool calling, live PLAN.md progress tracking, interactive user questions, and automatic context compaction.",
       "• Hybrid Inference: Run locally via Ollama or Ping, or route across frontier cloud models via Vercel AI Gateway.",
       "• Stack: Bun · TypeScript · OpenTUI",
@@ -327,6 +328,10 @@ export class HelpModal implements ActiveModalController {
     ]);
 
     addSection("Built-in Agent Tools", [
+      [
+        "search / dispose",
+        "Load core or plugin tools on demand (`search`) and put unneeded tools back (`dispose`) to keep context small",
+      ],
       [
         "list_files / read_file",
         "Inspect files and folders inside the project workspace",

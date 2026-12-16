@@ -162,6 +162,11 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     if (agent.logger) {
       process.stdout.write(`Session log saved: ${agent.logger.filePath}\n`);
     }
+    if (agent.llmDebugLogger?.hasWritten) {
+      process.stdout.write(
+        `LLM debug log saved: ${agent.llmDebugLogger.filePath}\n`,
+      );
+    }
   });
 
   // Root horizontal split: Main Area (60%) | Sidebar (40%)
@@ -340,7 +345,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         const toolWidget = new ToolExecutionWidget(
           renderer,
           event.call,
-          agent.tools.get(event.call.name),
+          agent.getTool(event.call.name),
         );
         activeToolWidgets.set(event.call.id, toolWidget);
         feedBox.add(toolWidget.element);
@@ -531,10 +536,14 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
             options?.isStartup && agent.logger
               ? `\nSession log (written on exit): ${agent.logger.filePath}`
               : "";
+          const llmDebugHint =
+            options?.isStartup && agent.llmDebugLogger
+              ? `\nLLM context debug log (written on exit): ${agent.llmDebugLogger.filePath}`
+              : "";
           appendMessage(
             "system",
             options?.isStartup
-              ? `Connected to ${service.provider.name} (${health.latencyMs}ms). Describe a video to start.${configHint}${logHint}`
+              ? `Connected to ${service.provider.name} (${health.latencyMs}ms). Describe a video to start.${configHint}${logHint}${llmDebugHint}`
               : `Switched harness model to ${service.provider.name} (${health.latencyMs}ms).`,
           );
         } else {

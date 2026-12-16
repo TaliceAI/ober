@@ -2,8 +2,10 @@ import { describe, expect, it } from "bun:test";
 import {
   ContextManager,
   isContextOverflowError,
+  sanitizeMessageSequence,
   serializeToolResult,
-} from "./context.ts";
+} from "./context/index.ts";
+import { AgentMemory } from "./memory.ts";
 import type { AgentMessage, ToolResult } from "./types.ts";
 
 function makeMessage(
@@ -125,7 +127,7 @@ describe("ContextManager", () => {
     expect(headerMatches?.length).toBe(1);
   });
 
-  it("enforces the hard maxInputTokens ceiling even with an oversized ephemeral tool exchange", () => {
+  it("enforces the hard maxInputTokens ceiling even with an oversized tool-call exchange in history", () => {
     const manager = new ContextManager({
       contextWindow: 1_024,
       reserveOutputTokens: 256,
@@ -133,8 +135,6 @@ describe("ContextManager", () => {
 
     const history: AgentMessage[] = [
       makeMessage({ role: "user", content: "Generate a video script." }),
-    ];
-    const ephemeral: AgentMessage[] = [
       makeMessage({
         role: "assistant",
         content: "Writing a very large file.",
@@ -163,7 +163,6 @@ describe("ContextManager", () => {
       systemPrompt: "You are Talice Gaffer.",
       tools: [],
       history,
-      ephemeral,
     });
 
     expect(prepared.compacted).toBe(true);
@@ -172,8 +171,63 @@ describe("ContextManager", () => {
     );
     expect(prepared.messages.length).toBeGreaterThan(0);
     expect(prepared.messages[0]?.role).toBe("user");
-    // Ephemeral tool messages never leak into persistent history
-    expect(prepared.history.every((m) => m.role !== "tool")).toBe(true);
+    // Every remaining tool message still pairs with an assistant tool call
+    expect(sanitizeMessageSequence(prepared.messages)).toEqual(
+      prepared.messages,
+    );
+  });
+
+  it("compacts large tool-call arguments in older groups while keeping call ids", () => {
+    const manager = new ContextManager({
+      contextWindow: 4_096,
+      reserveOutputTokens: 512,
+      keepRecentMessages: 1,
+    });
+
+    const history: AgentMessage[] = [
+      makeMessage({ role: "user", content: "Write the script files." }),
+    ];
+    for (let i = 0; i < 4; i += 1) {
+      history.push(
+        makeMessage({
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id: `tc_${i}`,
+              name: "write_file",
+              args: { path: `part${i}.txt`, content: "C".repeat(2_000) },
+            },
+          ],
+        }),
+        makeMessage({
+          role: "tool",
+          toolCallId: `tc_${i}`,
+          toolName: "write_file",
+          content: JSON.stringify({
+            ok: true,
+            output: { path: `part${i}.txt` },
+          }),
+        }),
+      );
+    }
+
+    const prepared = manager.prepareRequest({
+      systemPrompt: "You are Talice Gaffer.",
+      tools: [],
+      history,
+      forceCompact: true,
+    });
+
+    expect(prepared.compacted).toBe(true);
+    const lastCall = prepared.messages.findLast((m) => m.toolCalls?.length);
+    expect(lastCall?.toolCalls?.[0]?.id).toBe("tc_3");
+    for (const msg of prepared.messages) {
+      for (const call of msg.toolCalls ?? []) {
+        if (call.id === "tc_3") continue;
+        expect(String(call.args.content).length).toBeLessThan(2_000);
+      }
+    }
   });
 
   it("calibrates token estimation upward when provider reports higher actual inputTokens", () => {
@@ -202,6 +256,188 @@ describe("ContextManager", () => {
     expect(afterCalibration).toBeGreaterThan(
       Math.round(beforeCalibration.afterTokens * 1.5),
     );
+  });
+
+  it("compacts tool-call history atomically without orphaning tool results and preserves user edits + ask_question answers", () => {
+    const manager = new ContextManager({
+      contextWindow: 2_400,
+      reserveOutputTokens: 400,
+      keepRecentMessages: 2,
+    });
+
+    const history: AgentMessage[] = [
+      makeMessage({
+        role: "user",
+        content: "Create a 4-shot crab dad joke video.",
+      }),
+      makeMessage({
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          {
+            id: "tc_q1",
+            name: "ask_question",
+            args: { question: "Which audio pipeline?" },
+          },
+        ],
+      }),
+      makeMessage({
+        role: "tool",
+        toolCallId: "tc_q1",
+        toolName: "ask_question",
+        content: JSON.stringify({
+          toolCallId: "tc_q1",
+          name: "ask_question",
+          ok: true,
+          output: {
+            question: "Which audio pipeline?",
+            answer: "Rely on HeyGen fully to deliver the TTS",
+          },
+        }),
+      }),
+      makeMessage({
+        role: "assistant",
+        content: "Probing generated clips.",
+        toolCalls: [
+          { id: "tc_probe", name: "probe_media", args: { path: "shot1.mp4" } },
+        ],
+      }),
+      makeMessage({
+        role: "tool",
+        toolCallId: "tc_probe",
+        toolName: "probe_media",
+        content: JSON.stringify({
+          toolCallId: "tc_probe",
+          name: "probe_media",
+          ok: true,
+          output: { path: "shot1.mp4", blob: "X".repeat(4_000) },
+        }),
+      }),
+      makeMessage({
+        role: "user",
+        content:
+          "Make shot 2 silent with reverse kitchen background and use the second half of clip 4.",
+      }),
+      makeMessage({
+        role: "assistant",
+        content: "Inspecting clips.",
+        toolCalls: [
+          { id: "tc_ls", name: "list_files", args: { path: "clips" } },
+        ],
+      }),
+      makeMessage({
+        role: "tool",
+        toolCallId: "tc_ls",
+        toolName: "list_files",
+        content: JSON.stringify({
+          toolCallId: "tc_ls",
+          name: "list_files",
+          ok: true,
+          output: {
+            entries: ["shot1.mp4", "shot2.mp4", "shot3.mp4", "shot4.mp4"],
+          },
+        }),
+      }),
+      makeMessage({
+        role: "assistant",
+        content: "Checking final render.",
+        toolCalls: [
+          { id: "tc_read", name: "read_file", args: { path: "build.sh" } },
+        ],
+      }),
+      makeMessage({
+        role: "tool",
+        toolCallId: "tc_read",
+        toolName: "read_file",
+        content: JSON.stringify({
+          toolCallId: "tc_read",
+          name: "read_file",
+          ok: true,
+          output: { path: "build.sh", content: "ffmpeg ...".repeat(150) },
+        }),
+      }),
+    ];
+
+    const prepared = manager.prepareRequest({
+      systemPrompt: "You are Talice Gaffer.",
+      tools: [],
+      history,
+      forceCompact: true,
+      targetTokensOverride: 900,
+    });
+
+    expect(prepared.compacted).toBe(true);
+    expect(prepared.afterTokens).toBeLessThanOrEqual(
+      prepared.budget.maxInputTokens,
+    );
+
+    // Every tool message must be immediately preceded by its assistant(toolCalls) group
+    for (let i = 0; i < prepared.messages.length; i += 1) {
+      const m = prepared.messages[i]!;
+      if (m.role === "tool") {
+        expect(i).toBeGreaterThan(0);
+        let j = i - 1;
+        while (j >= 0 && prepared.messages[j]!.role === "tool") j -= 1;
+        expect(prepared.messages[j]?.role).toBe("assistant");
+        expect(
+          prepared.messages[j]?.toolCalls?.some((c) => c.id === m.toolCallId),
+        ).toBe(true);
+      }
+    }
+
+    const joined = prepared.messages.map((m) => m.content).join("\n");
+    expect(joined).toContain("crab dad joke");
+    expect(joined).toContain("HeyGen fully");
+    expect(joined).toContain("second half of clip 4");
+  });
+
+  it("sanitizeMessageSequence strips orphaned tool messages and unmatched toolCalls", () => {
+    const cleaned = sanitizeMessageSequence([
+      makeMessage({
+        role: "tool",
+        toolCallId: "orphan_1",
+        toolName: "read_file",
+        content: "{}",
+      }),
+      makeMessage({ role: "user", content: "hi" }),
+      makeMessage({
+        role: "assistant",
+        content: "calling",
+        toolCalls: [{ id: "tc_dangling", name: "list_files", args: {} }],
+      }),
+      makeMessage({ role: "user", content: "next" }),
+    ]);
+
+    expect(cleaned.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect(cleaned[1]?.toolCalls).toBeUndefined();
+  });
+
+  it("AgentMemory folds trimmed messages into a summary that keeps the initial prompt, without orphaned tool messages", () => {
+    const memory = new AgentMemory({ maxMessages: 4 });
+    memory.addMessage("user", "Original project goal");
+    memory.addMessage("assistant", "", {
+      toolCalls: [{ id: "tc_1", name: "list_files", args: {} }],
+    });
+    memory.addMessage("tool", '{"ok":true}', {
+      toolCallId: "tc_1",
+      toolName: "list_files",
+    });
+    memory.addMessage("assistant", "", {
+      toolCalls: [{ id: "tc_2", name: "read_file", args: {} }],
+    });
+    memory.addMessage("tool", '{"ok":true}', {
+      toolCallId: "tc_2",
+      toolName: "read_file",
+    });
+
+    const msgs = memory.getMessages();
+    expect(msgs.length).toBeLessThanOrEqual(4);
+    expect(msgs[0]?.role).toBe("user");
+    expect(msgs[0]?.metadata?.compactedSummary).toBe(true);
+    expect(msgs[0]?.content).toContain("Original project goal");
+    expect(msgs[1]?.role).not.toBe("tool");
+    // The most recent exchange is kept intact
+    expect(msgs.at(-1)?.toolCallId).toBe("tc_2");
   });
 });
 

@@ -9,6 +9,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_OLLAMA_HOST, DEFAULT_OLLAMA_MODEL } from "../models/ollama.ts";
+import { DEFAULT_PING_BASE_URL } from "../models/ping.ts";
 import type {
   ConfiguredMediaModel,
   GafferAuth,
@@ -28,6 +29,7 @@ export const DEFAULT_VERCEL_GATEWAY_URL = "https://ai-gateway.vercel.sh/v1";
 
 const VALID_HARNESS_PROVIDERS = new Set<HarnessProviderType>([
   "ollama",
+  "ping",
   "vercel",
 ]);
 
@@ -72,6 +74,12 @@ export function createDefaultConfig(
     providers: {
       ollama: {
         baseUrl: (env.OLLAMA_HOST ?? DEFAULT_OLLAMA_HOST).replace(/\/+$/, ""),
+      },
+      ping: {
+        baseUrl: (env.PING_BASE_URL ?? DEFAULT_PING_BASE_URL).replace(
+          /\/+$/,
+          "",
+        ),
       },
       vercel: {
         baseUrl: (
@@ -154,6 +162,7 @@ export function normalizeConfig(
 
   const rawProviders = isRecord(raw.providers) ? raw.providers : {};
   const rawOllama = isRecord(rawProviders.ollama) ? rawProviders.ollama : {};
+  const rawPing = isRecord(rawProviders.ping) ? rawProviders.ping : {};
   const rawVercel = isRecord(rawProviders.vercel) ? rawProviders.vercel : {};
 
   return {
@@ -165,6 +174,9 @@ export function normalizeConfig(
           rawOllama.baseUrl,
           defaults.providers.ollama.baseUrl,
         ),
+      },
+      ping: {
+        baseUrl: normalizeUrl(rawPing.baseUrl, defaults.providers.ping.baseUrl),
       },
       vercel: {
         baseUrl: normalizeUrl(

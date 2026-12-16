@@ -16,6 +16,7 @@ import type {
   HarnessModelConfig,
   InitializeConfigResult,
 } from "../config/types.ts";
+import { LOCAL_HARNESS_PROVIDERS } from "../config/types.ts";
 import { ModelManager } from "./manager.ts";
 import {
   DEFAULT_OLLAMA_THINK,
@@ -23,6 +24,12 @@ import {
   OllamaProvider,
   type OllamaDiscoveryResult,
 } from "./ollama.ts";
+import {
+  discoverPing,
+  PingProvider,
+  type PingDiscoveryResult,
+  type PingModelInfo,
+} from "./ping.ts";
 import type { ManagedModelService, ModelServiceHealth } from "./types.ts";
 import {
   buildMediaGenerationCatalog,
@@ -62,6 +69,7 @@ export interface ModelSelectionServiceOptions extends ConfigStoreOptions {
   store?: ConfigStore;
   manager?: ModelManager;
   discoverOllamaFn?: typeof discoverOllama;
+  discoverPingFn?: typeof discoverPing;
   fetchVercelModelsFn?: typeof fetchVercelModels;
   verifyVercelApiKeyFn?: typeof verifyVercelApiKey;
 }
@@ -71,6 +79,7 @@ export class ModelSelectionService {
   readonly manager: ModelManager;
 
   private readonly discoverOllamaFn: typeof discoverOllama;
+  private readonly discoverPingFn: typeof discoverPing;
   private readonly fetchVercelModelsFn: typeof fetchVercelModels;
   private readonly verifyVercelApiKeyFn: typeof verifyVercelApiKey;
 
@@ -78,11 +87,13 @@ export class ModelSelectionService {
   private auth: GafferAuth = {};
   private activeService!: ManagedModelService;
   private cachedCatalog: VercelCatalogModel[] = [];
+  private cachedPingModels: PingModelInfo[] = [];
 
   constructor(options?: ModelSelectionServiceOptions) {
     this.store = options?.store ?? new ConfigStore(options);
     this.manager = options?.manager ?? new ModelManager();
     this.discoverOllamaFn = options?.discoverOllamaFn ?? discoverOllama;
+    this.discoverPingFn = options?.discoverPingFn ?? discoverPing;
     this.fetchVercelModelsFn =
       options?.fetchVercelModelsFn ?? fetchVercelModels;
     this.verifyVercelApiKeyFn =
@@ -123,12 +134,18 @@ export class ModelSelectionService {
       harnessModel: {
         provider: this.config.harnessModel.provider,
         model: this.config.harnessModel.model,
-        locality:
-          this.config.harnessModel.provider === "ollama" ? "local" : "remote",
+        locality: LOCAL_HARNESS_PROVIDERS.includes(
+          this.config.harnessModel.provider,
+        )
+          ? "local"
+          : "remote",
       },
       providers: {
         ollama: {
           baseUrl: this.config.providers.ollama.baseUrl,
+        },
+        ping: {
+          baseUrl: this.config.providers.ping.baseUrl,
         },
         vercel: {
           baseUrl: this.config.providers.vercel.baseUrl,
@@ -160,6 +177,18 @@ export class ModelSelectionService {
       baseUrl: this.config.providers.ollama.baseUrl,
       signal,
     });
+  }
+
+  async discoverLocalPing(signal?: AbortSignal): Promise<PingDiscoveryResult> {
+    const result = await this.discoverPingFn({
+      baseUrl: this.config.providers.ping.baseUrl,
+      signal,
+    });
+    if (result.running) {
+      // Used for the real context window when a Ping model is selected.
+      this.cachedPingModels = result.models;
+    }
+    return result;
   }
 
   async loadVercelCatalog(options?: {
@@ -316,6 +345,29 @@ export class ModelSelectionService {
         model: vercelProvider.model,
         baseUrl: vercelProvider.baseUrl,
         healthCheck: (signal) => vercelProvider.healthCheck(signal),
+      };
+
+      this.manager.register(service, { setAsDefault: true });
+      this.activeService = service;
+      return;
+    }
+
+    if (provider === "ping") {
+      const modelInfo = this.cachedPingModels.find((m) => m.id === model);
+      const pingProvider = new PingProvider({
+        model,
+        baseUrl: this.config.providers.ping.baseUrl,
+        contextWindow: modelInfo?.contextWindow,
+      });
+
+      const service: ManagedModelService = {
+        id: "local-ping",
+        provider: pingProvider,
+        locality: "local",
+        modalities: ["text"],
+        model: pingProvider.model,
+        baseUrl: pingProvider.baseUrl,
+        healthCheck: (signal) => pingProvider.healthCheck(signal),
       };
 
       this.manager.register(service, { setAsDefault: true });

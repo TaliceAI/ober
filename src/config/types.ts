@@ -1,4 +1,10 @@
-export type HarnessProviderType = "ollama" | "vercel";
+export type HarnessProviderType = "ollama" | "ping" | "vercel";
+
+/** Harness providers that run on this machine. */
+export const LOCAL_HARNESS_PROVIDERS: readonly HarnessProviderType[] = [
+  "ollama",
+  "ping",
+];
 
 export type MediaModelCategory =
   "video" | "image" | "audio" | "transcription" | "other";
@@ -22,6 +28,9 @@ export interface GafferConfig {
   harnessModel: HarnessModelConfig;
   providers: {
     ollama: {
+      baseUrl: string;
+    };
+    ping: {
       baseUrl: string;
     };
     vercel: {

@@ -16,6 +16,7 @@ import type {
   MediaModelCategory,
 } from "../config/types.ts";
 import type { OllamaDiscoveryResult } from "../models/ollama.ts";
+import type { PingDiscoveryResult } from "../models/ping.ts";
 import type {
   ModelSelectionService,
   ModelSelectionState,
@@ -65,6 +66,22 @@ type LeftTreeNode =
     }
   | {
       key: string;
+      kind: "ping-branch";
+      depth: 1;
+      expanded: boolean;
+      statusText: string;
+      statusColor: string;
+    }
+  | {
+      key: string;
+      kind: "ping-model";
+      depth: 2;
+      model: string;
+      meta?: string;
+      active: boolean;
+    }
+  | {
+      key: string;
       kind: "vercel-branch";
       depth: 1;
       expanded: boolean;
@@ -94,7 +111,7 @@ type LeftTreeNode =
       depth: number;
       text: string;
       color?: string;
-      action?: "retry-ollama" | "focus-vercel-key";
+      action?: "retry-ollama" | "retry-ping" | "focus-vercel-key";
     };
 
 type SearchRowItem =
@@ -200,12 +217,15 @@ export class ModelConfigModal implements ActiveModalController {
   private state: ModelSelectionState;
   private ollamaLoading = true;
   private ollamaDiscovery: OllamaDiscoveryResult | null = null;
+  private pingLoading = true;
+  private pingDiscovery: PingDiscoveryResult | null = null;
   private catalogLoading = true;
   private catalog: VercelCatalogSnapshot;
 
   private expandedLeft = new Set<string>([
     "section:local",
     "branch:ollama",
+    "branch:ping",
     "section:gateways",
     "branch:vercel",
   ]);
@@ -504,6 +524,7 @@ export class ModelConfigModal implements ActiveModalController {
 
   private async loadAsyncData(forceRefresh = false): Promise<void> {
     this.ollamaLoading = true;
+    this.pingLoading = true;
     this.catalogLoading = true;
     this.renderLeftTree();
 
@@ -523,6 +544,20 @@ export class ModelConfigModal implements ActiveModalController {
         this.renderLeftTree();
       });
 
+    const pingPromise = this.service
+      .discoverLocalPing(signal)
+      .then((result) => {
+        if (this.destroyed) return;
+        this.pingDiscovery = result;
+        this.pingLoading = false;
+        this.renderLeftTree();
+      })
+      .catch(() => {
+        if (this.destroyed) return;
+        this.pingLoading = false;
+        this.renderLeftTree();
+      });
+
     const catalogPromise = this.service
       .loadVercelCatalog({ signal, forceRefresh })
       .then((snapshot) => {
@@ -538,7 +573,7 @@ export class ModelConfigModal implements ActiveModalController {
         this.renderLeftTree();
       });
 
-    await Promise.all([ollamaPromise, catalogPromise]);
+    await Promise.all([ollamaPromise, pingPromise, catalogPromise]);
   }
 
   private renderAll(): void {
@@ -572,8 +607,89 @@ export class ModelConfigModal implements ActiveModalController {
     const providerBadge =
       provider === "ollama"
         ? fg(theme.success)("Local Ollama")
-        : fg(theme.accent)("Vercel Gateway");
+        : provider === "ping"
+          ? fg(theme.success)("Local Ping")
+          : fg(theme.accent)("Vercel Gateway");
     this.activeHarnessText.content = t`${fg(theme.textMuted)("Active:")} ${bold(providerBadge)} ${fg(theme.textDim)("·")} ${bold(fg(theme.text)(model))}`;
+  }
+
+  private buildPingNodes(active: {
+    provider: string;
+    model: string;
+  }): LeftTreeNode[] {
+    const nodes: LeftTreeNode[] = [];
+    const expanded = this.expandedLeft.has("branch:ping");
+    const discovery = this.pingDiscovery;
+    let statusText = "checking...";
+    let statusColor: string = theme.warning;
+    if (!this.pingLoading && discovery) {
+      if (discovery.running) {
+        const count = discovery.models.length;
+        statusText = `${count} model${count === 1 ? "" : "s"}`;
+        statusColor = count > 0 ? theme.success : theme.warning;
+      } else {
+        statusText = "offline";
+        statusColor = theme.warning;
+      }
+    }
+
+    nodes.push({
+      key: "branch:ping",
+      kind: "ping-branch",
+      depth: 1,
+      expanded,
+      statusText,
+      statusColor,
+    });
+    if (!expanded) return nodes;
+
+    if (this.pingLoading) {
+      nodes.push({
+        key: "info:ping-loading",
+        kind: "info",
+        depth: 2,
+        text: "Checking local Ping server...",
+        color: theme.textMuted,
+      });
+    } else if (!discovery || !discovery.running) {
+      nodes.push({
+        key: "info:ping-offline",
+        kind: "info",
+        depth: 2,
+        text: `Ping server offline (${discovery?.baseUrl ?? "?"}) · Enter/click to retry`,
+        color: theme.warning,
+        action: "retry-ping",
+      });
+    } else if (discovery.models.length === 0) {
+      nodes.push({
+        key: "info:ping-empty",
+        kind: "info",
+        depth: 2,
+        text: "Ping is running but lists no models",
+        color: theme.textMuted,
+        action: "retry-ping",
+      });
+    } else {
+      for (const model of discovery.models) {
+        const meta = [
+          model.contextWindow
+            ? `${Math.round(model.contextWindow / 1024)}K ctx`
+            : undefined,
+          model.state,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        nodes.push({
+          key: `ping:${model.id}`,
+          kind: "ping-model",
+          depth: 2,
+          model: model.id,
+          ...(meta ? { meta } : {}),
+          active: active.provider === "ping" && active.model === model.id,
+        });
+      }
+    }
+    return nodes;
   }
 
   private buildLeftTreeNodes(): LeftTreeNode[] {
@@ -669,6 +785,8 @@ export class ModelConfigModal implements ActiveModalController {
           }
         }
       }
+
+      nodes.push(...this.buildPingNodes(active));
     }
 
     // 2. AI Gateways
@@ -808,7 +926,13 @@ export class ModelConfigModal implements ActiveModalController {
           content = t`${indent}${fg(theme.accentSecondary)(`${arrow} +`)} ${bold(fg(theme.text)("Ollama"))} ${fg(node.statusColor)(`(${node.statusText})`)}`;
           break;
         }
-        case "ollama-model": {
+        case "ping-branch": {
+          const arrow = node.expanded ? "▾" : "▸";
+          content = t`${indent}${fg(theme.accentSecondary)(`${arrow} +`)} ${bold(fg(theme.text)("Ping"))} ${fg(node.statusColor)(`(${node.statusText})`)}`;
+          break;
+        }
+        case "ollama-model":
+        case "ping-model": {
           const bullet = node.active
             ? bold(fg(theme.success)("●"))
             : fg(theme.textDim)("-");
@@ -1488,6 +1612,7 @@ export class ModelConfigModal implements ActiveModalController {
     switch (node.kind) {
       case "section":
       case "ollama-branch":
+      case "ping-branch":
       case "vercel-branch":
       case "vercel-group": {
         if (this.expandedLeft.has(node.key)) {
@@ -1502,15 +1627,20 @@ export class ModelConfigModal implements ActiveModalController {
         if (node.action === "retry-ollama") {
           this.setLeftFeedback("Checking local Ollama...", theme.textMuted);
           await this.loadAsyncData(false);
+        } else if (node.action === "retry-ping") {
+          this.setLeftFeedback("Checking local Ping...", theme.textMuted);
+          await this.loadAsyncData(false);
         } else if (node.action === "focus-vercel-key") {
           this.openVercelKeyEditor();
         }
         return;
       }
-      case "ollama-model": {
+      case "ollama-model":
+      case "ping-model": {
+        const provider = node.kind === "ping-model" ? "ping" : "ollama";
         try {
           const { state, service } = await this.service.selectHarnessModel({
-            provider: "ollama",
+            provider,
             model: node.model,
           });
           if (this.destroyed) return;
@@ -1518,7 +1648,7 @@ export class ModelConfigModal implements ActiveModalController {
           this.renderActiveHarnessBanner();
           this.renderLeftTree();
           this.setLeftFeedback(
-            `✓ Harness model set to ollama:${node.model}`,
+            `✓ Harness model set to ${provider}:${node.model}`,
             theme.success,
           );
           this.options.onHarnessModelChanged?.(service, state);
@@ -1768,6 +1898,7 @@ export class ModelConfigModal implements ActiveModalController {
         node &&
         (node.kind === "section" ||
           node.kind === "ollama-branch" ||
+          node.kind === "ping-branch" ||
           node.kind === "vercel-branch" ||
           node.kind === "vercel-group") &&
         !this.expandedLeft.has(node.key)
@@ -1784,6 +1915,7 @@ export class ModelConfigModal implements ActiveModalController {
         node &&
         (node.kind === "section" ||
           node.kind === "ollama-branch" ||
+          node.kind === "ping-branch" ||
           node.kind === "vercel-branch" ||
           node.kind === "vercel-group") &&
         this.expandedLeft.has(node.key)
@@ -1813,7 +1945,7 @@ export class ModelConfigModal implements ActiveModalController {
     if (key.name === "r" && !key.ctrl && !key.meta) {
       key.preventDefault();
       this.setLeftFeedback(
-        "Refreshing Ollama & Vercel models...",
+        "Refreshing Ollama, Ping & Vercel models...",
         theme.textMuted,
       );
       void this.loadAsyncData(true);

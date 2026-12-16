@@ -1,4 +1,5 @@
 import { ConfigStore } from "../../config/store.ts";
+import { LOCAL_HARNESS_PROVIDERS } from "../../config/types.ts";
 import type {
   ConfiguredMediaModel,
   MediaModelCategory,
@@ -39,11 +40,16 @@ export async function resolveConfiguredModelsSnapshot(
     harnessModel: {
       provider: config.harnessModel.provider,
       model: config.harnessModel.model,
-      locality: config.harnessModel.provider === "ollama" ? "local" : "remote",
+      locality: LOCAL_HARNESS_PROVIDERS.includes(config.harnessModel.provider)
+        ? "local"
+        : "remote",
     },
     providers: {
       ollama: {
         baseUrl: config.providers.ollama.baseUrl,
+      },
+      ping: {
+        baseUrl: config.providers.ping.baseUrl,
       },
       vercel: {
         baseUrl: config.providers.vercel.baseUrl,
@@ -88,8 +94,9 @@ function isMediaModelReady(
 export const getConfiguredModelsTool: AgentTool<GetConfiguredModelsArgs> = {
   name: "get_configured_models",
   description:
-    "Return configured harness LLM, gateway readiness (Vercel/Ollama), and user-configured media models (video, image, audio, transcription).",
+    "Return configured harness LLM, gateway readiness (Vercel/Ollama/Ping), and user-configured media models (video, image, audio, transcription).",
   category: "system",
+  sideEffects: "none",
   parameters: {
     type: "object",
     properties: {
@@ -137,6 +144,7 @@ export const getConfiguredModelsTool: AgentTool<GetConfiguredModelsArgs> = {
       gateways: {
         vercel: snapshot.providers.vercel,
         ollama: snapshot.providers.ollama,
+        ping: snapshot.providers.ping,
       },
       mediaModels: filtered,
       byCategory,

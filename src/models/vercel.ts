@@ -1,14 +1,10 @@
-import type {
-  AgentMessage,
-  ModelProvider,
-  ModelResponse,
-  ToolCall,
-} from "../agent/types.ts";
+import type { ModelResponse } from "../agent/types.ts";
 import type {
   ConfiguredMediaModel,
   MediaModelCategory,
 } from "../config/types.ts";
 import { DEFAULT_VERCEL_GATEWAY_URL } from "../config/store.ts";
+import { OpenAiCompatibleProvider } from "./openai-compatible.ts";
 import type { ModelServiceHealth } from "./types.ts";
 
 export { DEFAULT_VERCEL_GATEWAY_URL };
@@ -75,64 +71,6 @@ interface RawVercelModelsResponse {
       output?: string[];
     };
   }>;
-}
-
-interface OpenAiToolCall {
-  id?: string;
-  type?: string;
-  function?: {
-    name?: string;
-    arguments?: string;
-  };
-}
-
-interface OpenAiStreamToolCallDelta {
-  index?: number;
-  id?: string;
-  type?: string;
-  function?: {
-    name?: string;
-    arguments?: string;
-  };
-}
-
-interface OpenAiChatResponse {
-  choices?: Array<{
-    message?: {
-      role?: string;
-      content?: string | null;
-      reasoning?: string | null;
-      reasoning_content?: string | null;
-      tool_calls?: OpenAiToolCall[];
-    };
-    finish_reason?: string | null;
-  }>;
-  usage?: {
-    prompt_tokens?: number;
-    completion_tokens?: number;
-  };
-  error?: {
-    message?: string;
-  };
-}
-
-interface OpenAiStreamChunk {
-  choices?: Array<{
-    delta?: {
-      content?: string | null;
-      reasoning?: string | null;
-      reasoning_content?: string | null;
-      tool_calls?: OpenAiStreamToolCallDelta[];
-    };
-    finish_reason?: string | null;
-  }>;
-  usage?: {
-    prompt_tokens?: number;
-    completion_tokens?: number;
-  };
-  error?: {
-    message?: string;
-  };
 }
 
 export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
@@ -620,19 +558,6 @@ export function groupConfiguredMediaModels(
   return result;
 }
 
-function parseJsonObjectSafe(raw: string | undefined): Record<string, unknown> {
-  if (!raw || !raw.trim()) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    return { value: parsed };
-  } catch {
-    return { _raw: raw };
-  }
-}
-
 export async function verifyVercelApiKey(options: {
   apiKey: string;
   baseUrl?: string;
@@ -719,289 +644,33 @@ export async function verifyVercelApiKey(options: {
   }
 }
 
-export class VercelGatewayProvider implements ModelProvider {
-  readonly name: string;
-  readonly model: string;
-  readonly baseUrl: string;
-  readonly contextWindow: number;
-  readonly maxOutputTokens: number;
-  private readonly apiKey: string;
-  private readonly temperature?: number;
-
+export class VercelGatewayProvider extends OpenAiCompatibleProvider {
   constructor(config: VercelGatewayProviderConfig) {
-    this.model = config.model.trim();
-    this.apiKey = (
-      config.apiKey ??
-      process.env.AI_GATEWAY_API_KEY ??
-      ""
-    ).trim();
-    this.baseUrl = (
-      config.baseUrl ??
-      process.env.AI_GATEWAY_BASE_URL ??
-      DEFAULT_VERCEL_GATEWAY_URL
-    ).replace(/\/+$/, "");
-    this.contextWindow = config.contextWindow ?? DEFAULT_VERCEL_CONTEXT_WINDOW;
-    const maxAllowedOutput = Math.max(
-      256,
-      Math.floor(this.contextWindow * 0.5),
-    );
-    this.maxOutputTokens = Math.min(
-      config.maxOutputTokens ?? DEFAULT_VERCEL_MAX_OUTPUT_TOKENS,
-      maxAllowedOutput,
-    );
-    this.temperature = config.temperature;
-    this.name = `vercel:${this.model}`;
+    super({
+      model: config.model,
+      apiKey: config.apiKey ?? process.env.AI_GATEWAY_API_KEY ?? "",
+      baseUrl:
+        config.baseUrl ??
+        process.env.AI_GATEWAY_BASE_URL ??
+        DEFAULT_VERCEL_GATEWAY_URL,
+      contextWindow: config.contextWindow ?? DEFAULT_VERCEL_CONTEXT_WINDOW,
+      maxOutputTokens:
+        config.maxOutputTokens ?? DEFAULT_VERCEL_MAX_OUTPUT_TOKENS,
+      temperature: config.temperature,
+      label: "Vercel AI Gateway",
+      namePrefix: "vercel",
+    });
   }
 
-  async generate(input: {
-    messages: AgentMessage[];
-    systemPrompt: string;
-    tools: Array<{
-      name: string;
-      description: string;
-      parameters?: Record<string, unknown>;
-    }>;
-    signal?: AbortSignal;
-    onToken?: (token: string) => void;
-  }): Promise<ModelResponse> {
+  override async generate(
+    input: Parameters<OpenAiCompatibleProvider["generate"]>[0],
+  ): Promise<ModelResponse> {
     if (!this.apiKey) {
       throw new Error(
         "Vercel AI Gateway API key is not configured. Open Model (m) to add your API key.",
       );
     }
-
-    const messages = [
-      { role: "system", content: input.systemPrompt },
-      ...input.messages.map((msg) => {
-        if (msg.role === "tool") {
-          return {
-            role: "tool",
-            tool_call_id: msg.toolCallId ?? `tool_${msg.id}`,
-            content: msg.content,
-            ...(msg.toolName ? { name: msg.toolName } : {}),
-          };
-        }
-        if (msg.role === "assistant" && msg.toolCalls?.length) {
-          return {
-            role: "assistant",
-            content: msg.content || null,
-            tool_calls: msg.toolCalls.map((call) => ({
-              id: call.id,
-              type: "function",
-              function: {
-                name: call.name,
-                arguments: JSON.stringify(call.args ?? {}),
-              },
-            })),
-          };
-        }
-        return {
-          role: msg.role,
-          content: msg.content,
-        };
-      }),
-    ];
-
-    const tools =
-      input.tools.length > 0
-        ? input.tools.map((tool) => ({
-            type: "function",
-            function: {
-              name: tool.name,
-              description: tool.description,
-              parameters: tool.parameters ?? { type: "object", properties: {} },
-            },
-          }))
-        : undefined;
-
-    const shouldStream = Boolean(input.onToken);
-    const body: Record<string, unknown> = {
-      model: this.model,
-      messages,
-      stream: shouldStream,
-      max_tokens: this.maxOutputTokens,
-      ...(shouldStream ? { stream_options: { include_usage: true } } : {}),
-      ...(this.temperature !== undefined
-        ? { temperature: this.temperature }
-        : {}),
-      ...(tools ? { tools } : {}),
-    };
-
-    const response = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: input.signal,
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => response.statusText);
-      throw new Error(
-        `Vercel AI Gateway /chat/completions failed (${response.status}): ${errorText}`,
-      );
-    }
-
-    if (!shouldStream || !response.body) {
-      const data = (await response.json()) as OpenAiChatResponse;
-      return this.toModelResponse(data);
-    }
-
-    return this.consumeStream(response.body, input.onToken!);
-  }
-
-  private async consumeStream(
-    body: ReadableStream<Uint8Array>,
-    onToken: (token: string) => void,
-  ): Promise<ModelResponse> {
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let fullText = "";
-    let fullThinking = "";
-    let receivedDone = false;
-    let finishReason: string | undefined;
-    let inputTokens: number | undefined;
-    let outputTokens: number | undefined;
-
-    const toolCallAccum = new Map<
-      number,
-      { id: string; name: string; arguments: string }
-    >();
-
-    const processLine = (line: string) => {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith("data:")) return;
-      const dataStr = trimmed.slice(5).trim();
-      if (!dataStr) return;
-      if (dataStr === "[DONE]") {
-        receivedDone = true;
-        return;
-      }
-
-      const chunk = JSON.parse(dataStr) as OpenAiStreamChunk;
-      if (chunk.error?.message) {
-        throw new Error(
-          `Vercel AI Gateway stream error: ${chunk.error.message}`,
-        );
-      }
-
-      const choice = chunk.choices?.[0];
-      const delta = choice?.delta;
-      if (delta?.content) {
-        fullText += delta.content;
-        onToken(delta.content);
-      }
-      const reasoning = delta?.reasoning ?? delta?.reasoning_content;
-      if (reasoning) {
-        fullThinking += reasoning;
-      }
-
-      if (delta?.tool_calls?.length) {
-        for (const tc of delta.tool_calls) {
-          const index = tc.index ?? 0;
-          const existing = toolCallAccum.get(index) ?? {
-            id: tc.id || `vercel_tc_${Date.now()}_${index}`,
-            name: "",
-            arguments: "",
-          };
-          if (tc.id) existing.id = tc.id;
-          if (tc.function?.name) existing.name += tc.function.name;
-          if (tc.function?.arguments) {
-            existing.arguments += tc.function.arguments;
-          }
-          toolCallAccum.set(index, existing);
-        }
-      }
-
-      if (choice?.finish_reason) {
-        finishReason = choice.finish_reason;
-        receivedDone = true;
-      }
-
-      if (chunk.usage) {
-        if (chunk.usage.prompt_tokens !== undefined) {
-          inputTokens = chunk.usage.prompt_tokens;
-        }
-        if (chunk.usage.completion_tokens !== undefined) {
-          outputTokens = chunk.usage.completion_tokens;
-        }
-      }
-    };
-
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        let newlineIdx = buffer.indexOf("\n");
-        while (newlineIdx !== -1) {
-          const line = buffer.slice(0, newlineIdx);
-          buffer = buffer.slice(newlineIdx + 1);
-          processLine(line);
-          newlineIdx = buffer.indexOf("\n");
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer.trim()) {
-        processLine(buffer);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-
-    const toolCalls: ToolCall[] = Array.from(toolCallAccum.entries())
-      .sort(([a], [b]) => a - b)
-      .filter(([, tc]) => Boolean(tc.name))
-      .map(([, tc]) => ({
-        id: tc.id,
-        name: tc.name,
-        args: parseJsonObjectSafe(tc.arguments),
-      }));
-
-    return {
-      text: fullText,
-      ...(fullThinking ? { thinking: fullThinking } : {}),
-      toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
-      done: toolCalls.length === 0 && receivedDone,
-      doneReason: finishReason ?? (receivedDone ? undefined : "incomplete"),
-      usage: {
-        inputTokens,
-        outputTokens,
-      },
-    };
-  }
-
-  private toModelResponse(data: OpenAiChatResponse): ModelResponse {
-    if (data.error?.message) {
-      throw new Error(`Vercel AI Gateway error: ${data.error.message}`);
-    }
-    const choice = data.choices?.[0];
-    const message = choice?.message;
-    const thinking =
-      message?.reasoning ?? message?.reasoning_content ?? undefined;
-    const toolCalls: ToolCall[] = (message?.tool_calls ?? [])
-      .filter((tc) => Boolean(tc.function?.name))
-      .map((tc, index) => ({
-        id: tc.id || `vercel_tc_${Date.now()}_${index}`,
-        name: tc.function!.name!,
-        args: parseJsonObjectSafe(tc.function?.arguments),
-      }));
-
-    return {
-      text: message?.content ?? "",
-      ...(thinking ? { thinking } : {}),
-      toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
-      done: toolCalls.length === 0,
-      doneReason: choice?.finish_reason ?? undefined,
-      usage: {
-        inputTokens: data.usage?.prompt_tokens,
-        outputTokens: data.usage?.completion_tokens,
-      },
-    };
+    return super.generate(input);
   }
 
   async healthCheck(signal?: AbortSignal): Promise<ModelServiceHealth> {

@@ -7,8 +7,25 @@ import {
   readExistingPlanContent,
   type PlanTaskUpdate,
 } from "../plan/index.ts";
-import type { AgentTool } from "../tools.ts";
+import type { AgentTool, ToolContext } from "../tools.ts";
 import type { QuestionRequest } from "../types.ts";
+
+const DISPOSABLE_PLANNING_TOOLS = [
+  "ask_question",
+  "get_configured_models",
+  "request_plan_approval",
+] as const;
+
+function formatPlanningDisposeNudge(ctx: ToolContext): string {
+  if (!ctx.workbench?.enabled) return "";
+  const loaded = new Set(ctx.workbench.getLoadedTools());
+  const disposable = DISPOSABLE_PLANNING_TOOLS.filter((name) =>
+    loaded.has(name),
+  );
+  const targets =
+    disposable.length > 0 ? disposable : ["request_plan_approval"];
+  return ` Call dispose with {"tools": ${JSON.stringify(targets)}} to put back planning tools and free context.`;
+}
 
 export interface RequestPlanApprovalArgs extends Record<string, unknown> {
   summary?: string;
@@ -51,8 +68,7 @@ export const requestPlanApprovalTool: AgentTool<RequestPlanApprovalArgs> = {
         status: "auto_approved",
         totalTasks,
         completedTasks,
-        message:
-          "No interactive question handler configured; plan auto-approved.",
+        message: `No interactive question handler configured; plan auto-approved.${formatPlanningDisposeNudge(ctx)}`,
       };
     }
 
@@ -114,8 +130,7 @@ export const requestPlanApprovalTool: AgentTool<RequestPlanApprovalArgs> = {
         status: "approved",
         totalTasks,
         completedTasks,
-        message:
-          "Plan approved and locked. Execute the tasks now and tick checkboxes with update_plan_tasks as each task finishes.",
+        message: `Plan approved and locked. Execute the tasks now and tick checkboxes with update_plan_tasks as each task finishes.${formatPlanningDisposeNudge(ctx)}`,
       };
     }
 

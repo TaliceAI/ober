@@ -176,6 +176,11 @@ export const askQuestionTool: AgentTool<AskQuestionArgs> = {
       ...(answer.selectedOption
         ? { selectedOption: answer.selectedOption }
         : {}),
+      ...(!answer.cancelled && ctx.workbench?.enabled
+        ? {
+            note: 'User answered. If you have no further clarifying questions, call dispose with {"tools": ["ask_question"]} to free context.',
+          }
+        : {}),
     };
   },
 };

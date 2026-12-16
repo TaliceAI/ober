@@ -179,6 +179,11 @@ export const getConfiguredModelsTool: AgentTool<GetConfiguredModelsArgs> = {
         ),
       },
       enabledPlugins,
+      ...(ctx.workbench?.enabled
+        ? {
+            note: 'Model configuration is now in history. Call dispose with {"tools": ["get_configured_models"]} once you no longer need this tool.',
+          }
+        : {}),
     };
   },
 };

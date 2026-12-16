@@ -144,4 +144,35 @@ describe("ConfigStore", () => {
       "bfl/flux-2-pro",
     ]);
   });
+
+  it("persists plugin enabled/disabled state and per-tool overrides in config.json", async () => {
+    const fakeHome = await createTempHome();
+    const store = new ConfigStore({ homeDir: fakeHome, env: {} });
+    await store.initialize();
+
+    const initial = await store.loadConfig();
+    expect(initial.plugins).toEqual({});
+
+    await store.setPluginEnabled("ffmpeg", false);
+    const afterDisable = await store.loadConfig();
+    expect(afterDisable.plugins.ffmpeg).toEqual({ enabled: false });
+
+    await store.setPluginToolEnabled("ffmpeg", "probe_media", false);
+    const afterToolDisable = await store.loadConfig();
+    expect(afterToolDisable.plugins.ffmpeg).toEqual({
+      enabled: false,
+      disabledTools: ["probe_media"],
+    });
+
+    await store.setPluginEnabled("ffmpeg", true);
+    const afterEnable = await store.loadConfig();
+    expect(afterEnable.plugins.ffmpeg).toEqual({
+      enabled: true,
+      disabledTools: ["probe_media"],
+    });
+
+    await store.setPluginToolEnabled("ffmpeg", "probe_media", true);
+    const afterToolEnable = await store.loadConfig();
+    expect(afterToolEnable.plugins.ffmpeg).toEqual({ enabled: true });
+  });
 });

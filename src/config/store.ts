@@ -19,6 +19,7 @@ import type {
   InitializeConfigResult,
   MediaModelCategory,
   MediaModelProvider,
+  PluginConfigEntry,
   ResolvedApiKey,
 } from "./types.ts";
 
@@ -88,6 +89,7 @@ export function createDefaultConfig(
       },
     },
     mediaModels: [],
+    plugins: {},
   };
 }
 
@@ -141,6 +143,37 @@ function normalizeMediaModels(raw: unknown): ConfiguredMediaModel[] {
   return normalized;
 }
 
+function normalizePlugins(raw: unknown): Record<string, PluginConfigEntry> {
+  if (!isRecord(raw)) return {};
+  const normalized: Record<string, PluginConfigEntry> = {};
+
+  for (const [rawId, value] of Object.entries(raw)) {
+    const id = rawId.trim();
+    if (!id || !isRecord(value) || typeof value.enabled !== "boolean") {
+      continue;
+    }
+
+    const disabledTools: string[] = [];
+    if (Array.isArray(value.disabledTools)) {
+      const seen = new Set<string>();
+      for (const item of value.disabledTools) {
+        if (typeof item !== "string") continue;
+        const toolName = item.trim();
+        if (!toolName || seen.has(toolName)) continue;
+        seen.add(toolName);
+        disabledTools.push(toolName);
+      }
+    }
+
+    normalized[id] =
+      disabledTools.length > 0
+        ? { enabled: value.enabled, disabledTools }
+        : { enabled: value.enabled };
+  }
+
+  return normalized;
+}
+
 export function normalizeConfig(
   raw: unknown,
   env: NodeJS.ProcessEnv = process.env,
@@ -186,6 +219,7 @@ export function normalizeConfig(
       },
     },
     mediaModels: normalizeMediaModels(raw.mediaModels),
+    plugins: normalizePlugins(raw.plugins),
   };
 }
 
@@ -376,6 +410,59 @@ export class ConfigStore {
       mediaModels: current.mediaModels.filter(
         (item) => item.id.toLowerCase() !== target,
       ),
+    });
+  }
+
+  async setPluginEnabled(
+    pluginId: string,
+    enabled: boolean,
+  ): Promise<GafferConfig> {
+    const id = pluginId.trim();
+    const current = await this.loadConfig();
+    if (!id) return current;
+    const existing = current.plugins[id];
+    return this.saveConfig({
+      ...current,
+      plugins: {
+        ...current.plugins,
+        [id]: {
+          ...existing,
+          enabled,
+        },
+      },
+    });
+  }
+
+  async setPluginToolEnabled(
+    pluginId: string,
+    toolName: string,
+    enabled: boolean,
+    defaultPluginEnabled = true,
+  ): Promise<GafferConfig> {
+    const id = pluginId.trim();
+    const tool = toolName.trim();
+    const current = await this.loadConfig();
+    if (!id || !tool) return current;
+
+    const existing = current.plugins[id];
+    const pluginEnabled = existing?.enabled ?? defaultPluginEnabled;
+    const disabled = new Set(existing?.disabledTools ?? []);
+    if (enabled) {
+      disabled.delete(tool);
+    } else {
+      disabled.add(tool);
+    }
+    const disabledTools = Array.from(disabled);
+
+    return this.saveConfig({
+      ...current,
+      plugins: {
+        ...current.plugins,
+        [id]:
+          disabledTools.length > 0
+            ? { enabled: pluginEnabled, disabledTools }
+            : { enabled: pluginEnabled },
+      },
     });
   }
 }

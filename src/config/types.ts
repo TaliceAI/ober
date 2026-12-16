@@ -23,6 +23,11 @@ export interface ConfiguredMediaModel {
   name?: string;
 }
 
+export interface PluginConfigEntry {
+  enabled: boolean;
+  disabledTools?: string[];
+}
+
 export interface GafferConfig {
   version: 1;
   harnessModel: HarnessModelConfig;
@@ -38,6 +43,7 @@ export interface GafferConfig {
     };
   };
   mediaModels: ConfiguredMediaModel[];
+  plugins: Record<string, PluginConfigEntry>;
 }
 
 export interface GafferAuth {

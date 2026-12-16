@@ -67,6 +67,12 @@ export interface PlanToolAccess {
   markChangesRequested(): unknown;
 }
 
+/** Read-only workbench state exposed to tools for phase-boundary dispose nudges. */
+export interface WorkbenchToolAccess {
+  readonly enabled: boolean;
+  getLoadedTools(): string[];
+}
+
 /** Agent-discoverable description of an enabled plugin and its active tools. */
 export interface EnabledPluginContext {
   id: string;
@@ -104,6 +110,7 @@ export interface ToolContext {
   mediaRuntime?: MediaRuntimeAccess;
   pluginRuntime?: PluginRuntimeAccess;
   planControl?: PlanToolAccess;
+  workbench?: WorkbenchToolAccess;
 }
 
 export interface AgentTool<
@@ -124,12 +131,29 @@ export interface AgentTool<
   execute: (args: TArgs, ctx: ToolContext) => Promise<unknown>;
 }
 
+/** Reserved meta-tool names managed by ToolWorkbench (cannot be shadowed by plugins). */
+export const SEARCH_TOOL_NAME = "search";
+export const DISPOSE_TOOL_NAME = "dispose";
+export const WORKBENCH_TOOL_NAMES: readonly string[] = [
+  SEARCH_TOOL_NAME,
+  DISPOSE_TOOL_NAME,
+];
+
+export function isWorkbenchToolName(name: string): boolean {
+  return name === SEARCH_TOOL_NAME || name === DISPOSE_TOOL_NAME;
+}
+
 export class ToolRegistry {
   private readonly tools = new Map<string, AgentTool>();
 
   register<TArgs extends Record<string, unknown>>(
     tool: AgentTool<TArgs>,
   ): this {
+    if (isWorkbenchToolName(tool.name)) {
+      throw new Error(
+        `Tool name "${tool.name}" is reserved for the agent workbench`,
+      );
+    }
     if (this.tools.has(tool.name)) {
       throw new Error(`Tool "${tool.name}" is already registered`);
     }
@@ -169,16 +193,47 @@ export class ToolRegistry {
     return category ? all.filter((tool) => tool.category === category) : all;
   }
 
-  toModelDescriptors(): Array<{
+  listCore(): AgentTool[] {
+    return this.list().filter((tool) => !tool.pluginId);
+  }
+
+  listPlugin(pluginId?: string): AgentTool[] {
+    return this.list().filter((tool) =>
+      pluginId ? tool.pluginId === pluginId : Boolean(tool.pluginId),
+    );
+  }
+
+  toModelDescriptors(names?: Iterable<string>): Array<{
     name: string;
     description: string;
     parameters?: Record<string, unknown>;
   }> {
-    return this.list().map(({ name, description, parameters }) => ({
-      name,
-      description,
-      parameters,
-    }));
+    if (!names) {
+      return this.list().map(({ name, description, parameters }) => ({
+        name,
+        description,
+        parameters,
+      }));
+    }
+
+    const descriptors: Array<{
+      name: string;
+      description: string;
+      parameters?: Record<string, unknown>;
+    }> = [];
+    const seen = new Set<string>();
+    for (const name of names) {
+      if (seen.has(name)) continue;
+      const tool = this.tools.get(name);
+      if (!tool) continue;
+      seen.add(name);
+      descriptors.push({
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      });
+    }
+    return descriptors;
   }
 
   async execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {

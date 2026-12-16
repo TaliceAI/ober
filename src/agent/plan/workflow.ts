@@ -1,4 +1,8 @@
-import type { ToolSideEffects } from "../tools.ts";
+import {
+  DISPOSE_TOOL_NAME,
+  SEARCH_TOOL_NAME,
+  type ToolSideEffects,
+} from "../tools.ts";
 import type { PlanApprovalStatus } from "../types.ts";
 import { isBareContinuationPrompt } from "../util.ts";
 import type { PlanLockValidationResult } from "./checklist.ts";
@@ -12,6 +16,8 @@ export interface PlanWorkflowOptions {
 
 /** Built-in non-mutating tools used as fallback when sideEffects is omitted. */
 const CORE_NON_MUTATING_TOOLS = new Set([
+  SEARCH_TOOL_NAME,
+  DISPOSE_TOOL_NAME,
   "read_file",
   "list_files",
   "get_configured_models",

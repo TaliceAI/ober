@@ -1,3 +1,4 @@
+import { isWorkbenchToolName } from "../tools.ts";
 import type { ToolCall } from "../types.ts";
 
 export interface GuardrailDecision {
@@ -40,6 +41,21 @@ export class Guardrails {
 
   get maxStepsPerTurn(): number {
     return this.limits.maxStepsPerTurn;
+  }
+
+  /** Returns whether a tool name is permitted by static blocked/allowed lists. */
+  isToolAllowed(toolName: string): boolean {
+    if (this.limits.blockedTools?.includes(toolName)) {
+      return false;
+    }
+    if (
+      this.limits.allowedTools &&
+      !isWorkbenchToolName(toolName) &&
+      !this.limits.allowedTools.includes(toolName)
+    ) {
+      return false;
+    }
+    return true;
   }
 
   addInputRule(rule: GuardrailRule<string>): this {
@@ -89,6 +105,7 @@ export class Guardrails {
     }
     if (
       this.limits.allowedTools &&
+      !isWorkbenchToolName(call.name) &&
       !this.limits.allowedTools.includes(call.name)
     ) {
       return {

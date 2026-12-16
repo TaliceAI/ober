@@ -132,5 +132,11 @@ export type AgentEvent =
       messagesAfter: number;
     }
   | { type: "plan:state"; status: PlanApprovalStatus }
+  | {
+      type: "workbench:changed";
+      loadedTools: string[];
+      added: string[];
+      removed: string[];
+    }
   | { type: "turn:complete"; step: number; finalText: string }
   | { type: "error"; error: Error };

@@ -1,3 +1,4 @@
+import { isWorkbenchToolName } from "../tools.ts";
 import type { AgentMessage, ToolCall } from "../types.ts";
 import {
   isBareContinuationPrompt,
@@ -59,6 +60,30 @@ function filePathsOf(files: unknown[], limit: number): unknown[] {
     );
 }
 
+function workbenchLoadedNames(loaded: unknown): string[] {
+  if (!Array.isArray(loaded)) return [];
+  const names: string[] = [];
+  for (const item of loaded) {
+    if (typeof item === "string") {
+      names.push(item);
+    } else if (
+      item &&
+      typeof item === "object" &&
+      "name" in item &&
+      typeof (item as { name: unknown }).name === "string"
+    ) {
+      names.push((item as { name: string }).name);
+    }
+  }
+  return names;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
 /** Shrinks a bulky old tool result to its key facts (path, status, counts...). */
 export function compactOldToolMessage(
   msg: AgentMessage,
@@ -88,11 +113,27 @@ export function compactOldToolMessage(
   if (output && typeof output === "object" && !Array.isArray(output)) {
     const outObj = output as Record<string, unknown>;
     const summary: Record<string, unknown> = {};
-    for (const key of COMPACT_OUTPUT_KEYS) {
-      if (outObj[key] !== undefined) summary[key] = outObj[key];
-    }
-    if (Array.isArray(outObj.files)) {
-      summary.files = filePathsOf(outObj.files, 6);
+    if (
+      (msg.toolName && isWorkbenchToolName(msg.toolName)) ||
+      (typeof parsed.name === "string" && isWorkbenchToolName(parsed.name))
+    ) {
+      const loaded = workbenchLoadedNames(outObj.loaded);
+      const alreadyLoaded = stringList(outObj.alreadyLoaded);
+      const disposed = stringList(outObj.disposed);
+      const notFound = stringList(outObj.notFound);
+      const activeTools = stringList(outObj.activeTools);
+      if (loaded.length > 0) summary.loaded = loaded;
+      if (alreadyLoaded.length > 0) summary.alreadyLoaded = alreadyLoaded;
+      if (disposed.length > 0) summary.disposed = disposed;
+      if (notFound.length > 0) summary.notFound = notFound;
+      summary.activeTools = activeTools;
+    } else {
+      for (const key of COMPACT_OUTPUT_KEYS) {
+        if (outObj[key] !== undefined) summary[key] = outObj[key];
+      }
+      if (Array.isArray(outObj.files)) {
+        summary.files = filePathsOf(outObj.files, 6);
+      }
     }
     if (Object.keys(summary).length > 0) {
       compact.summary = summary;
@@ -205,6 +246,26 @@ function summarizeDroppedToolMessage(msg: AgentMessage): {
       ? `Plan approval (${status}): User feedback: "${truncateHeadTail(feedback, 240)}"`
       : `Plan approval: ${status}`;
     return { line: `- ${entry}`, userAnswer: entry };
+  }
+
+  if (isWorkbenchToolName(name) && out) {
+    const wbDetails: string[] = [];
+    const loaded = workbenchLoadedNames(out.loaded);
+    const disposed = stringList(out.disposed);
+    const active = stringList(out.activeTools);
+    if (loaded.length > 0) wbDetails.push(`loaded=[${loaded.join(", ")}]`);
+    if (disposed.length > 0) {
+      wbDetails.push(`disposed=[${disposed.join(", ")}]`);
+    }
+    if (wbDetails.length === 0 && active.length > 0) {
+      wbDetails.push(`active=[${active.join(", ")}]`);
+    }
+    return {
+      line:
+        wbDetails.length > 0
+          ? `- tool(${name}): ${wbDetails.join(", ")}`
+          : `- tool(${name}): ok`,
+    };
   }
 
   const details: string[] = [];

@@ -1,7 +1,7 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { assertPathWithinProject } from "../guardrails/path-guard.ts";
-import { assertPlanWriteAllowed } from "../guardrails/plan-guard.ts";
+import { assertPlanWriteAllowed } from "../plan/index.ts";
 import type { AgentTool } from "../tools.ts";
 
 export interface WriteFileArgs extends Record<string, unknown> {
@@ -49,6 +49,7 @@ export const writeFileTool: AgentTool<WriteFileArgs> = {
     });
     await assertPlanWriteAllowed(projectDir, args.path, args.content, {
       append: Boolean(args.append),
+      allowPlanMutation: ctx.planControl?.canModifyPlanText() ?? false,
     });
     await mkdir(dirname(filePath), { recursive: true });
 

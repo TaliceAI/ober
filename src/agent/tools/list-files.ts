@@ -17,6 +17,7 @@ export const listFilesTool: AgentTool<ListFilesArgs> = {
   name: "list_files",
   description: "List files and directories inside a given directory path.",
   category: "filesystem",
+  sideEffects: "none",
   parameters: {
     type: "object",
     properties: {

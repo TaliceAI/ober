@@ -39,9 +39,12 @@ describe("default tool registry", () => {
     expect(names).toContain("run_command");
     expect(names).toContain("probe_media");
     expect(names).toContain("ffmpeg_render");
+    expect(names).toContain("ffmpeg_compress_image");
     expect(names).toContain("ask_question");
     expect(names).toContain("get_configured_models");
     expect(names).toContain("generate_media");
+    expect(names).toContain("request_plan_approval");
+    expect(names).toContain("update_plan_tasks");
 
     const descriptors = registry.toModelDescriptors();
     expect(descriptors).toHaveLength(defaultTools.length);
@@ -318,7 +321,7 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(seenToolNames).toContain("write_file");
     expect(seenToolNames).toContain("read_file");
 
-    // Step 2 sees: user -> ephemeral assistant(write_file) -> ephemeral tool(write_file)
+    // Step 2 sees: user -> assistant(write_file) -> tool(write_file)
     const step2Messages = seenMessagesPerStep[1] ?? [];
     expect(step2Messages.map((m) => m.role)).toEqual([
       "user",
@@ -328,32 +331,37 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(step2Messages[1]?.toolCalls?.[0]?.name).toBe("write_file");
     expect(step2Messages[2]?.toolName).toBe("write_file");
 
-    // Step 3 sees persisted user + step 1 thought + ONLY step 2's ephemeral tool exchange
-    // (step 1's stale write_file tool result is NOT kept in context)
+    // Step 3 preserves step 1's grounded tool call + result alongside step 2's tool exchange
+    // (no 1-step tool amnesia, and raw `thinking` is never injected as an assistant message)
     const step3Messages = seenMessagesPerStep[2] ?? [];
     expect(step3Messages.map((m) => m.role)).toEqual([
       "user",
       "assistant",
+      "tool",
       "assistant",
       "tool",
     ]);
-    expect(step3Messages[1]?.content).toContain("create storyboard.md first");
-    expect(step3Messages[2]?.toolCalls?.[0]?.name).toBe("read_file");
-    expect(step3Messages[3]?.toolName).toBe("read_file");
-    expect(step3Messages[3]?.content).toContain("# Storyboard");
+    expect(step3Messages[1]?.content).toBe("");
+    expect(step3Messages[1]?.toolCalls?.[0]?.name).toBe("write_file");
+    expect(step3Messages[2]?.toolName).toBe("write_file");
+    expect(step3Messages[3]?.toolCalls?.[0]?.name).toBe("read_file");
+    expect(step3Messages[4]?.toolName).toBe("read_file");
+    expect(step3Messages[4]?.content).toContain("# Storyboard");
 
-    // Persistent memory stores ONLY user inputs and assistant responses/thoughts (zero tool results)
+    // Persistent memory keeps full grounded assistant(toolCalls) + tool exchanges
     const stored = loop.memory.getMessages();
-    expect(
-      stored.every((m) => m.role === "user" || m.role === "assistant"),
-    ).toBe(true);
-    expect(stored.every((m) => !m.toolCalls)).toBe(true);
-    expect(stored.map((m) => m.content)).toEqual([
-      "Create and verify a storyboard file.",
-      "I will create storyboard.md first.",
-      "Now verifying storyboard.md.",
-      "Storyboard written and verified.",
+    expect(stored.map((m) => m.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "assistant",
+      "tool",
+      "assistant",
     ]);
+    expect(stored[0]?.content).toBe("Create and verify a storyboard file.");
+    expect(stored[1]?.toolCalls?.[0]?.name).toBe("write_file");
+    expect(stored[3]?.content).toBe("Now verifying storyboard.md.");
+    expect(stored[5]?.content).toBe("Storyboard written and verified.");
   });
 
   it("blocks writes outside projectDir via AgentLoop guardrail", async () => {
@@ -568,7 +576,7 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(events.some((e) => e.type === "error")).toBe(true);
   });
 
-  it("truncates oversized ephemeral tool outputs before passing them to the next step and never persists them in memory", async () => {
+  it("truncates oversized tool outputs at serialization time and persists the bounded result in memory", async () => {
     const projectDir = await createTempDir("talice-gaffer-cap-proj-");
     const seenToolMessages: string[] = [];
     let callCount = 0;
@@ -619,9 +627,99 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(parsed.outputPreview).toContain("HEADER-");
     expect(parsed.outputPreview).toContain("-FOOTER");
     expect(parsed.outputPreview).toContain("[truncated");
-    expect(loop.memory.getMessages().every((m) => m.role !== "tool")).toBe(
-      true,
-    );
+    const storedToolMsg = loop.memory
+      .getMessages()
+      .find((m) => m.role === "tool");
+    expect(storedToolMsg).toBeDefined();
+    expect(storedToolMsg!.content.length).toBeLessThanOrEqual(1200);
+  });
+
+  it("retains ask_question answers across later steps and annotates duplicate read-only calls", async () => {
+    const projectDir = await createTempDir("talice-gaffer-retain-q-");
+    let step = 0;
+    let step3Messages: AgentMessage[] = [];
+    let duplicateToolContent = "";
+
+    const provider: ModelProvider = {
+      name: "mock-provider",
+      async generate(input): Promise<ModelResponse> {
+        step += 1;
+        if (step === 1) {
+          return {
+            text: "",
+            done: false,
+            toolCalls: [
+              {
+                id: "tc_ask",
+                name: "ask_question",
+                args: {
+                  question: "How should we deliver dialogue?",
+                  type: "select",
+                  options: ["HeyGen TTS", "Local voiceover"],
+                },
+              },
+            ],
+          };
+        }
+        if (step === 2) {
+          return {
+            text: "",
+            done: false,
+            toolCalls: [
+              {
+                id: "tc_ls_1",
+                name: "list_files",
+                args: { path: "." },
+              },
+            ],
+          };
+        }
+        if (step === 3) {
+          step3Messages = input.messages;
+          return {
+            text: "",
+            done: false,
+            toolCalls: [
+              {
+                id: "tc_ls_2",
+                name: "list_files",
+                args: { path: "." },
+              },
+            ],
+          };
+        }
+        const lastTool = [...input.messages]
+          .reverse()
+          .find((m) => m.role === "tool");
+        duplicateToolContent = lastTool?.content ?? "";
+        return { text: "All remembered.", done: true };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createDefaultToolRegistry(),
+      logger: false,
+      requirePlanApproval: false,
+      askQuestion: async (req) => ({
+        questionId: req.id,
+        type: req.type,
+        answer: "HeyGen TTS",
+        selectedIndex: 0,
+      }),
+    });
+
+    const res = await loop.runTurn("Create a dad joke video.");
+    expect(res.ok).toBe(true);
+    // Step 3 MUST still see the user's ask_question answer from Step 1
+    expect(
+      step3Messages.some(
+        (m) => m.role === "tool" && m.content.includes("HeyGen TTS"),
+      ),
+    ).toBe(true);
+    // Duplicate identical read_only call in Step 3 receives a coaching _note
+    expect(duplicateToolContent).toContain("Duplicate read-only call");
   });
 
   it("proactively compacts context before exceeding provider contextWindow across multi-step tool loops", async () => {
@@ -632,7 +730,9 @@ describe("AgentLoop multi-step tool execution", () => {
 
     const provider: ModelProvider = {
       name: "small-window-provider",
-      contextWindow: 4_096,
+      // Small, but must still fit the default tool schemas (~3.3K estimated
+      // tokens), which compaction cannot shrink.
+      contextWindow: 6_144,
       maxOutputTokens: 700,
       async generate(input): Promise<ModelResponse> {
         callCount += 1;
@@ -750,7 +850,7 @@ describe("AgentLoop multi-step tool execution", () => {
 
         // Retry after reactive compaction should have fewer/smaller messages
         sawCompactedRetry = input.messages.some((m) =>
-          m.content.includes("compacted"),
+          m.content.toLowerCase().includes("compacted"),
         );
         return {
           text: "Recovered after context compaction!",
@@ -856,5 +956,42 @@ describe("AgentLoop multi-step tool execution", () => {
     const budget = loop.context.getBudget();
     expect(budget.contextWindow).toBe(12_000);
     expect(budget.reserveOutputTokens).toBe(2_000);
+  });
+});
+
+describe("AgentLoop message identity", () => {
+  it("stores the exact messages it emits (ids match between events and memory)", async () => {
+    const projectDir = await createTempDir();
+    let callCount = 0;
+    const provider: ModelProvider = {
+      name: "mock-provider",
+      async generate(): Promise<ModelResponse> {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            text: "Listing files.",
+            done: false,
+            toolCalls: [{ id: "call_list", name: "list_files", args: {} }],
+          };
+        }
+        return { text: "Done.", done: true };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createDefaultToolRegistry(),
+      logger: false,
+    });
+    const emittedIds: string[] = [];
+    loop.onEvent((e) => {
+      if (e.type === "message") emittedIds.push(e.message.id);
+    });
+
+    await loop.runTurn("What files are here?");
+
+    const storedIds = loop.memory.getMessages().map((m) => m.id);
+    expect(storedIds).toEqual(emittedIds);
   });
 });

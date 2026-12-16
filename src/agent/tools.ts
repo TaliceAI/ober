@@ -5,6 +5,7 @@ import type {
 } from "../config/types.ts";
 import type {
   AskQuestionHandler,
+  PlanApprovalStatus,
   ToolCall,
   ToolOutputStream,
   ToolResult,
@@ -31,6 +32,9 @@ export interface ConfiguredModelsSnapshot {
     ollama: {
       baseUrl: string;
     };
+    ping: {
+      baseUrl: string;
+    };
     vercel: {
       baseUrl: string;
       configured: boolean;
@@ -55,6 +59,22 @@ export interface ToolOutputChunk {
 
 export type ToolOutputHandler = (chunk: ToolOutputChunk) => void;
 
+/** Plan workflow controls exposed to tools (implemented by PlanWorkflowController). */
+export interface PlanToolAccess {
+  readonly status: PlanApprovalStatus;
+  canModifyPlanText(): boolean;
+  markApproved(): unknown;
+  markChangesRequested(): unknown;
+}
+
+/**
+ * How a tool affects project state:
+ * - `none`: read-only; repeated identical calls are flagged as duplicates.
+ * - `interactive`: talks to the user; neither read-only nor mutating.
+ * - `mutating` (default): may change files, which invalidates earlier reads.
+ */
+export type ToolSideEffects = "none" | "interactive" | "mutating";
+
 export interface ToolContext {
   sessionId: string;
   projectDir?: string;
@@ -62,6 +82,7 @@ export interface ToolContext {
   askQuestion?: AskQuestionHandler;
   onOutput?: ToolOutputHandler;
   mediaRuntime?: MediaRuntimeAccess;
+  planControl?: PlanToolAccess;
 }
 
 export interface AgentTool<
@@ -70,6 +91,8 @@ export interface AgentTool<
   name: string;
   description: string;
   category: ToolCategory;
+  /** Defaults to `mutating` when omitted. */
+  sideEffects?: ToolSideEffects;
   parameters?: Record<string, unknown>;
   execute: (args: TArgs, ctx: ToolContext) => Promise<unknown>;
 }
@@ -93,6 +116,10 @@ export class ToolRegistry {
 
   get(name: string): AgentTool | undefined {
     return this.tools.get(name);
+  }
+
+  sideEffectsOf(name: string): ToolSideEffects {
+    return this.tools.get(name)?.sideEffects ?? "mutating";
   }
 
   has(name: string): boolean {

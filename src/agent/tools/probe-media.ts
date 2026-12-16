@@ -12,6 +12,7 @@ export const probeMediaTool: AgentTool<ProbeMediaArgs> = {
   description:
     "Inspect a video, audio, or image file using ffprobe and return its format and stream metadata (duration, resolution, codecs, bitrate).",
   category: "video",
+  sideEffects: "none",
   parameters: {
     type: "object",
     properties: {

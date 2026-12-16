@@ -74,7 +74,11 @@ export interface QuestionRequest {
   placeholder?: string;
   defaultValue?: string;
   allowCustomAnswer?: boolean;
+  customOptionLabel?: string;
 }
+
+export type PlanApprovalStatus =
+  "none" | "pending_approval" | "revision_pending" | "approved";
 
 export interface QuestionAnswer {
   questionId: string;
@@ -127,5 +131,6 @@ export type AgentEvent =
       messagesBefore: number;
       messagesAfter: number;
     }
+  | { type: "plan:state"; status: PlanApprovalStatus }
   | { type: "turn:complete"; step: number; finalText: string }
   | { type: "error"; error: Error };

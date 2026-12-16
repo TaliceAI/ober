@@ -58,6 +58,7 @@ export const askQuestionTool: AgentTool<AskQuestionArgs> = {
   description:
     "Ask the user for clarification, direction, or a decision when requirements are ambiguous. Supports choosing an answer from a list ('select') or entering free-form text ('text').",
   category: "interaction",
+  sideEffects: "interactive",
   parameters: {
     type: "object",
     properties: {

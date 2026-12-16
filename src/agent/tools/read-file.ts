@@ -11,6 +11,7 @@ export const readFileTool: AgentTool<ReadFileArgs> = {
   name: "read_file",
   description: "Read UTF-8 text content from a file on disk.",
   category: "filesystem",
+  sideEffects: "none",
   parameters: {
     type: "object",
     properties: {

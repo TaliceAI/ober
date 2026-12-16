@@ -25,6 +25,12 @@ import {
   type OllamaDiscoveryResult,
 } from "./ollama.ts";
 import {
+  discoverOmlx,
+  OmlxProvider,
+  type OmlxDiscoveryResult,
+  type OmlxModelInfo,
+} from "./omlx.ts";
+import {
   discoverPing,
   PingProvider,
   type PingDiscoveryResult,
@@ -70,6 +76,7 @@ export interface ModelSelectionServiceOptions extends ConfigStoreOptions {
   manager?: ModelManager;
   discoverOllamaFn?: typeof discoverOllama;
   discoverPingFn?: typeof discoverPing;
+  discoverOmlxFn?: typeof discoverOmlx;
   fetchVercelModelsFn?: typeof fetchVercelModels;
   verifyVercelApiKeyFn?: typeof verifyVercelApiKey;
 }
@@ -80,6 +87,7 @@ export class ModelSelectionService {
 
   private readonly discoverOllamaFn: typeof discoverOllama;
   private readonly discoverPingFn: typeof discoverPing;
+  private readonly discoverOmlxFn: typeof discoverOmlx;
   private readonly fetchVercelModelsFn: typeof fetchVercelModels;
   private readonly verifyVercelApiKeyFn: typeof verifyVercelApiKey;
 
@@ -88,12 +96,14 @@ export class ModelSelectionService {
   private activeService!: ManagedModelService;
   private cachedCatalog: VercelCatalogModel[] = [];
   private cachedPingModels: PingModelInfo[] = [];
+  private cachedOmlxModels: OmlxModelInfo[] = [];
 
   constructor(options?: ModelSelectionServiceOptions) {
     this.store = options?.store ?? new ConfigStore(options);
     this.manager = options?.manager ?? new ModelManager();
     this.discoverOllamaFn = options?.discoverOllamaFn ?? discoverOllama;
     this.discoverPingFn = options?.discoverPingFn ?? discoverPing;
+    this.discoverOmlxFn = options?.discoverOmlxFn ?? discoverOmlx;
     this.fetchVercelModelsFn =
       options?.fetchVercelModelsFn ?? fetchVercelModels;
     this.verifyVercelApiKeyFn =
@@ -147,6 +157,9 @@ export class ModelSelectionService {
         ping: {
           baseUrl: this.config.providers.ping.baseUrl,
         },
+        omlx: {
+          baseUrl: this.config.providers.omlx.baseUrl,
+        },
         vercel: {
           baseUrl: this.config.providers.vercel.baseUrl,
           configured: Boolean(resolvedKey.apiKey),
@@ -187,6 +200,20 @@ export class ModelSelectionService {
     if (result.running) {
       // Used for the real context window when a Ping model is selected.
       this.cachedPingModels = result.models;
+    }
+    return result;
+  }
+
+  async discoverLocalOmlx(signal?: AbortSignal): Promise<OmlxDiscoveryResult> {
+    const resolvedKey = this.store.resolveOmlxApiKey(this.auth);
+    const result = await this.discoverOmlxFn({
+      baseUrl: this.config.providers.omlx.baseUrl,
+      apiKey: resolvedKey.apiKey ?? "",
+      signal,
+    });
+    if (result.running && !result.authRequired) {
+      // Used for the real context window when an oMLX model is selected.
+      this.cachedOmlxModels = result.models;
     }
     return result;
   }
@@ -244,6 +271,18 @@ export class ModelSelectionService {
 
   async clearVercelApiKey(): Promise<ModelSelectionState> {
     this.auth = await this.store.setVercelApiKey("");
+    this.syncActiveService();
+    return this.getState();
+  }
+
+  async configureOmlxApiKey(apiKey: string): Promise<ModelSelectionState> {
+    this.auth = await this.store.setOmlxApiKey(apiKey);
+    this.syncActiveService();
+    return this.getState();
+  }
+
+  async clearOmlxApiKey(): Promise<ModelSelectionState> {
+    this.auth = await this.store.setOmlxApiKey("");
     this.syncActiveService();
     return this.getState();
   }
@@ -368,6 +407,31 @@ export class ModelSelectionService {
         model: pingProvider.model,
         baseUrl: pingProvider.baseUrl,
         healthCheck: (signal) => pingProvider.healthCheck(signal),
+      };
+
+      this.manager.register(service, { setAsDefault: true });
+      this.activeService = service;
+      return;
+    }
+
+    if (provider === "omlx") {
+      const modelInfo = this.cachedOmlxModels.find((m) => m.id === model);
+      const resolvedKey = this.store.resolveOmlxApiKey(this.auth);
+      const omlxProvider = new OmlxProvider({
+        model,
+        baseUrl: this.config.providers.omlx.baseUrl,
+        apiKey: resolvedKey.apiKey ?? "",
+        contextWindow: modelInfo?.contextWindow,
+      });
+
+      const service: ManagedModelService = {
+        id: "local-omlx",
+        provider: omlxProvider,
+        locality: "local",
+        modalities: ["text"],
+        model: omlxProvider.model,
+        baseUrl: omlxProvider.baseUrl,
+        healthCheck: (signal) => omlxProvider.healthCheck(signal),
       };
 
       this.manager.register(service, { setAsDefault: true });

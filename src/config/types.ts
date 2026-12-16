@@ -1,9 +1,10 @@
-export type HarnessProviderType = "ollama" | "ping" | "vercel";
+export type HarnessProviderType = "ollama" | "ping" | "omlx" | "vercel";
 
 /** Harness providers that run on this machine. */
 export const LOCAL_HARNESS_PROVIDERS: readonly HarnessProviderType[] = [
   "ollama",
   "ping",
+  "omlx",
 ];
 
 export type MediaModelCategory =
@@ -38,6 +39,9 @@ export interface GafferConfig {
     ping: {
       baseUrl: string;
     };
+    omlx: {
+      baseUrl: string;
+    };
     vercel: {
       baseUrl: string;
     };
@@ -48,6 +52,9 @@ export interface GafferConfig {
 
 export interface GafferAuth {
   vercel?: {
+    apiKey?: string;
+  };
+  omlx?: {
     apiKey?: string;
   };
 }

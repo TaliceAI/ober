@@ -260,6 +260,13 @@ describe("ModelConfigModal split-panel interactive flow", () => {
         baseUrl: "http://127.0.0.1:8080",
         models: [],
       }),
+      discoverOmlxFn: async () => ({
+        running: false,
+        authRequired: false,
+        baseUrl: "http://127.0.0.1:8000/v1",
+        models: [],
+        textModels: [],
+      }),
       fetchVercelModelsFn: async () => ({
         models: FALLBACK_VERCEL_MODELS,
         source: "live",
@@ -441,6 +448,124 @@ describe("ModelConfigModal split-panel interactive flow", () => {
       expect(service.getState().config.mediaModels.map((m) => m.id)).toEqual([
         "bfl/flux-2-pro",
       ]);
+    } finally {
+      setup.renderer.keyInput.off("keypress", keyListener);
+      modal.destroy();
+      await setup.dispose();
+    }
+  });
+
+  it("discovers local oMLX chat models, filters out non-chat models, and activates selected oMLX model", async () => {
+    const configDir = await createTempDir();
+    const service = new ModelSelectionService({
+      configDir,
+      env: {},
+      discoverOllamaFn: async () => ({
+        installed: false,
+        running: false,
+        baseUrl: "http://127.0.0.1:11434",
+        models: [],
+        textModels: [],
+      }),
+      discoverPingFn: async () => ({
+        running: false,
+        baseUrl: "http://127.0.0.1:7464/v1",
+        models: [],
+      }),
+      discoverOmlxFn: async () => ({
+        running: true,
+        authRequired: false,
+        baseUrl: "http://127.0.0.1:8000/v1",
+        models: [
+          {
+            id: "Qwen3-8B-4bit",
+            modelType: "llm",
+            contextWindow: 65536,
+            isTextModel: true,
+          },
+          {
+            id: "Qwen2.5-VL-7B-4bit",
+            modelType: "vlm",
+            contextWindow: 32768,
+            isTextModel: true,
+          },
+          {
+            id: "bge-m3-mlx",
+            modelType: "embedding",
+            isTextModel: false,
+          },
+        ],
+        textModels: [
+          {
+            id: "Qwen3-8B-4bit",
+            modelType: "llm",
+            contextWindow: 65536,
+            isTextModel: true,
+          },
+          {
+            id: "Qwen2.5-VL-7B-4bit",
+            modelType: "vlm",
+            contextWindow: 32768,
+            isTextModel: true,
+          },
+        ],
+      }),
+      fetchVercelModelsFn: async () => ({
+        models: FALLBACK_VERCEL_MODELS,
+        source: "fallback",
+      }),
+    });
+    await service.initialize();
+
+    const setup = await createTestRenderer({ width: 132, height: 36 });
+    const harnessChanges: string[] = [];
+
+    const modal = new ModelConfigModal(setup.renderer, {
+      service,
+      onClose: () => {},
+      onHarnessModelChanged: (svc) => {
+        harnessChanges.push(svc.provider.name);
+      },
+    });
+
+    const keyListener = (key: Parameters<typeof modal.handleKey>[0]) => {
+      modal.handleKey(key);
+    };
+
+    try {
+      setup.renderer.root.add(modal.element);
+      setup.renderer.keyInput.on("keypress", keyListener);
+      modal.focus();
+
+      await waitUntil(
+        () => setup.captureCharFrame().includes("Qwen3-8B-4bit"),
+        setup.renderOnce,
+      );
+
+      const frame = setup.captureCharFrame();
+      expect(frame).toContain("oMLX (2 text models)");
+      expect(frame).toContain("Qwen3-8B-4bit 64K ctx");
+      expect(frame).toContain("Qwen2.5-VL-7B-4bit 32K ctx · vlm");
+      expect(frame).not.toContain("bge-m3-mlx");
+
+      const modelCoords = findCoords(frame, "Qwen3-8B-4bit");
+      expect(modelCoords).not.toBeNull();
+      await setup.mockMouse.click(modelCoords!.x, modelCoords!.y);
+
+      await waitUntil(
+        () => harnessChanges.includes("omlx:Qwen3-8B-4bit"),
+        setup.renderOnce,
+      );
+      expect(setup.captureCharFrame()).toContain(
+        "Active: Local oMLX · Qwen3-8B-4bit",
+      );
+      expect(service.getState().config.harnessModel).toEqual({
+        provider: "omlx",
+        model: "Qwen3-8B-4bit",
+      });
+      expect(service.getState().activeService.provider.contextWindow).toBe(
+        65536,
+      );
     } finally {
       setup.renderer.keyInput.off("keypress", keyListener);
       modal.destroy();

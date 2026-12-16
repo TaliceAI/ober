@@ -35,6 +35,9 @@ export interface ConfiguredModelsSnapshot {
     ping: {
       baseUrl: string;
     };
+    omlx: {
+      baseUrl: string;
+    };
     vercel: {
       baseUrl: string;
       configured: boolean;

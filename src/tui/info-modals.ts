@@ -140,7 +140,7 @@ export class AboutModal implements ActiveModalController {
       "• Project Sandbox: File writes and destructive rm commands are strictly confined inside the active project directory.",
       "• Tool Workbench: Only `search` is loaded by default; the model searches/loads core and plugin tools on demand and uses `dispose` to put them back to keep context small.",
       "• Multi-Step Agent Loop: Supports tool calling, live PLAN.md progress tracking, interactive user questions, and automatic context compaction.",
-      "• Hybrid Inference: Run locally via Ollama or Ping, or route across frontier cloud models via Vercel AI Gateway.",
+      "• Hybrid Inference: Run locally via Ollama, Ping, or oMLX, or route across frontier cloud models via Vercel AI Gateway.",
       "• Stack: Bun · TypeScript · OpenTUI",
     ]);
 
@@ -294,7 +294,7 @@ export class HelpModal implements ActiveModalController {
       ["k (left panel)", "Open or edit the Vercel AI Gateway API key input"],
       [
         "r (left panel)",
-        "Refresh local Ollama/Ping detection and Vercel model catalog",
+        "Refresh local Ollama/Ping/oMLX detection and Vercel model catalog",
       ],
       [
         "Type in Search",
@@ -311,7 +311,7 @@ export class HelpModal implements ActiveModalController {
     addSection("Working With Gaffer", [
       [
         "1. Configure Models",
-        "Pick your main LLM (Local Ollama, Local Ping or Vercel AI Gateway) and add media models for video, image, or audio.",
+        "Pick your main LLM (Local Ollama, Local Ping, Local oMLX, or Vercel AI Gateway) and add media models for video, image, or audio.",
       ],
       [
         "2. Describe Project",

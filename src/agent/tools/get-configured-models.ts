@@ -51,6 +51,9 @@ export async function resolveConfiguredModelsSnapshot(
       ping: {
         baseUrl: config.providers.ping.baseUrl,
       },
+      omlx: {
+        baseUrl: config.providers.omlx.baseUrl,
+      },
       vercel: {
         baseUrl: config.providers.vercel.baseUrl,
         configured: Boolean(resolvedKey.apiKey),
@@ -94,7 +97,7 @@ function isMediaModelReady(
 export const getConfiguredModelsTool: AgentTool<GetConfiguredModelsArgs> = {
   name: "get_configured_models",
   description:
-    "Return configured harness LLM, gateway readiness (Vercel/Ollama/Ping), user-configured media models (video, image, audio, transcription), and enabled local plugins.",
+    "Return configured harness LLM, gateway readiness (Vercel/Ollama/Ping/oMLX), user-configured media models (video, image, audio, transcription), and enabled local plugins.",
   category: "system",
   sideEffects: "none",
   formatSummary(args) {
@@ -161,6 +164,7 @@ export const getConfiguredModelsTool: AgentTool<GetConfiguredModelsArgs> = {
         vercel: snapshot.providers.vercel,
         ollama: snapshot.providers.ollama,
         ping: snapshot.providers.ping,
+        omlx: snapshot.providers.omlx,
       },
       mediaModels: filtered,
       byCategory,

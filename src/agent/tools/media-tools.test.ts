@@ -88,6 +88,7 @@ function createMockMediaRuntime(options?: {
       providers: {
         ollama: { baseUrl: "http://127.0.0.1:11434" },
         ping: { baseUrl: "http://127.0.0.1:7464/v1" },
+        omlx: { baseUrl: "http://127.0.0.1:8000/v1" },
         vercel: {
           baseUrl,
           configured: Boolean(apiKey),

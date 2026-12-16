@@ -16,6 +16,7 @@ import type {
   MediaModelCategory,
 } from "../config/types.ts";
 import type { OllamaDiscoveryResult } from "../models/ollama.ts";
+import type { OmlxDiscoveryResult } from "../models/omlx.ts";
 import type { PingDiscoveryResult } from "../models/ping.ts";
 import type {
   ModelSelectionService,
@@ -82,6 +83,22 @@ type LeftTreeNode =
     }
   | {
       key: string;
+      kind: "omlx-branch";
+      depth: 1;
+      expanded: boolean;
+      statusText: string;
+      statusColor: string;
+    }
+  | {
+      key: string;
+      kind: "omlx-model";
+      depth: 2;
+      model: string;
+      meta?: string;
+      active: boolean;
+    }
+  | {
+      key: string;
       kind: "vercel-branch";
       depth: 1;
       expanded: boolean;
@@ -111,7 +128,8 @@ type LeftTreeNode =
       depth: number;
       text: string;
       color?: string;
-      action?: "retry-ollama" | "retry-ping" | "focus-vercel-key";
+      action?:
+        "retry-ollama" | "retry-ping" | "retry-omlx" | "focus-vercel-key";
     };
 
 type SearchRowItem =
@@ -219,6 +237,8 @@ export class ModelConfigModal implements ActiveModalController {
   private ollamaDiscovery: OllamaDiscoveryResult | null = null;
   private pingLoading = true;
   private pingDiscovery: PingDiscoveryResult | null = null;
+  private omlxLoading = true;
+  private omlxDiscovery: OmlxDiscoveryResult | null = null;
   private catalogLoading = true;
   private catalog: VercelCatalogSnapshot;
 
@@ -226,6 +246,7 @@ export class ModelConfigModal implements ActiveModalController {
     "section:local",
     "branch:ollama",
     "branch:ping",
+    "branch:omlx",
     "section:gateways",
     "branch:vercel",
   ]);
@@ -525,6 +546,7 @@ export class ModelConfigModal implements ActiveModalController {
   private async loadAsyncData(forceRefresh = false): Promise<void> {
     this.ollamaLoading = true;
     this.pingLoading = true;
+    this.omlxLoading = true;
     this.catalogLoading = true;
     this.renderLeftTree();
 
@@ -558,6 +580,20 @@ export class ModelConfigModal implements ActiveModalController {
         this.renderLeftTree();
       });
 
+    const omlxPromise = this.service
+      .discoverLocalOmlx(signal)
+      .then((result) => {
+        if (this.destroyed) return;
+        this.omlxDiscovery = result;
+        this.omlxLoading = false;
+        this.renderLeftTree();
+      })
+      .catch(() => {
+        if (this.destroyed) return;
+        this.omlxLoading = false;
+        this.renderLeftTree();
+      });
+
     const catalogPromise = this.service
       .loadVercelCatalog({ signal, forceRefresh })
       .then((snapshot) => {
@@ -573,7 +609,12 @@ export class ModelConfigModal implements ActiveModalController {
         this.renderLeftTree();
       });
 
-    await Promise.all([ollamaPromise, pingPromise, catalogPromise]);
+    await Promise.all([
+      ollamaPromise,
+      pingPromise,
+      omlxPromise,
+      catalogPromise,
+    ]);
   }
 
   private renderAll(): void {
@@ -609,7 +650,9 @@ export class ModelConfigModal implements ActiveModalController {
         ? fg(theme.success)("Local Ollama")
         : provider === "ping"
           ? fg(theme.success)("Local Ping")
-          : fg(theme.accent)("Vercel Gateway");
+          : provider === "omlx"
+            ? fg(theme.success)("Local oMLX")
+            : fg(theme.accent)("Vercel Gateway");
     this.activeHarnessText.content = t`${fg(theme.textMuted)("Active:")} ${bold(providerBadge)} ${fg(theme.textDim)("·")} ${bold(fg(theme.text)(model))}`;
   }
 
@@ -686,6 +729,103 @@ export class ModelConfigModal implements ActiveModalController {
           model: model.id,
           ...(meta ? { meta } : {}),
           active: active.provider === "ping" && active.model === model.id,
+        });
+      }
+    }
+    return nodes;
+  }
+
+  private buildOmlxNodes(active: {
+    provider: string;
+    model: string;
+  }): LeftTreeNode[] {
+    const nodes: LeftTreeNode[] = [];
+    const expanded = this.expandedLeft.has("branch:omlx");
+    const discovery = this.omlxDiscovery;
+    let statusText = "checking...";
+    let statusColor: string = theme.warning;
+    if (!this.omlxLoading && discovery) {
+      if (discovery.authRequired) {
+        statusText = "auth required";
+        statusColor = theme.warning;
+      } else if (discovery.running) {
+        const count = discovery.textModels.length;
+        statusText = `${count} text model${count === 1 ? "" : "s"}`;
+        statusColor = count > 0 ? theme.success : theme.warning;
+      } else {
+        statusText = "offline";
+        statusColor = theme.warning;
+      }
+    }
+
+    nodes.push({
+      key: "branch:omlx",
+      kind: "omlx-branch",
+      depth: 1,
+      expanded,
+      statusText,
+      statusColor,
+    });
+    if (!expanded) return nodes;
+
+    if (this.omlxLoading) {
+      nodes.push({
+        key: "info:omlx-loading",
+        kind: "info",
+        depth: 2,
+        text: "Checking local oMLX server...",
+        color: theme.textMuted,
+      });
+    } else if (discovery?.authRequired) {
+      nodes.push({
+        key: "info:omlx-auth",
+        kind: "info",
+        depth: 2,
+        text: "oMLX requires an API key (OMLX_API_KEY / auth.json) · Enter/click to retry",
+        color: theme.warning,
+        action: "retry-omlx",
+      });
+    } else if (!discovery || !discovery.running) {
+      nodes.push({
+        key: "info:omlx-offline",
+        kind: "info",
+        depth: 2,
+        text: `oMLX server offline (${discovery?.baseUrl ?? "?"}) · Enter/click to retry`,
+        color: theme.warning,
+        action: "retry-omlx",
+      });
+    } else if (discovery.textModels.length === 0) {
+      nodes.push({
+        key: "info:omlx-empty",
+        kind: "info",
+        depth: 2,
+        text:
+          discovery.models.length > 0
+            ? "oMLX is running, no chat/text models available · Enter/click to retry"
+            : "oMLX is running but lists no models · Enter/click to retry",
+        color: theme.textMuted,
+        action: "retry-omlx",
+      });
+    } else {
+      for (const model of discovery.textModels) {
+        const meta = [
+          model.contextWindow
+            ? `${Math.round(model.contextWindow / 1024)}K ctx`
+            : undefined,
+          model.modelType && model.modelType !== "llm"
+            ? model.modelType
+            : undefined,
+          model.state,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        nodes.push({
+          key: `omlx:${model.id}`,
+          kind: "omlx-model",
+          depth: 2,
+          model: model.id,
+          ...(meta ? { meta } : {}),
+          active: active.provider === "omlx" && active.model === model.id,
         });
       }
     }
@@ -787,6 +927,7 @@ export class ModelConfigModal implements ActiveModalController {
       }
 
       nodes.push(...this.buildPingNodes(active));
+      nodes.push(...this.buildOmlxNodes(active));
     }
 
     // 2. AI Gateways
@@ -931,8 +1072,14 @@ export class ModelConfigModal implements ActiveModalController {
           content = t`${indent}${fg(theme.accentSecondary)(`${arrow} +`)} ${bold(fg(theme.text)("Ping"))} ${fg(node.statusColor)(`(${node.statusText})`)}`;
           break;
         }
+        case "omlx-branch": {
+          const arrow = node.expanded ? "▾" : "▸";
+          content = t`${indent}${fg(theme.accentSecondary)(`${arrow} +`)} ${bold(fg(theme.text)("oMLX"))} ${fg(node.statusColor)(`(${node.statusText})`)}`;
+          break;
+        }
         case "ollama-model":
-        case "ping-model": {
+        case "ping-model":
+        case "omlx-model": {
           const bullet = node.active
             ? bold(fg(theme.success)("●"))
             : fg(theme.textDim)("-");
@@ -1613,6 +1760,7 @@ export class ModelConfigModal implements ActiveModalController {
       case "section":
       case "ollama-branch":
       case "ping-branch":
+      case "omlx-branch":
       case "vercel-branch":
       case "vercel-group": {
         if (this.expandedLeft.has(node.key)) {
@@ -1630,14 +1778,23 @@ export class ModelConfigModal implements ActiveModalController {
         } else if (node.action === "retry-ping") {
           this.setLeftFeedback("Checking local Ping...", theme.textMuted);
           await this.loadAsyncData(false);
+        } else if (node.action === "retry-omlx") {
+          this.setLeftFeedback("Checking local oMLX...", theme.textMuted);
+          await this.loadAsyncData(false);
         } else if (node.action === "focus-vercel-key") {
           this.openVercelKeyEditor();
         }
         return;
       }
       case "ollama-model":
-      case "ping-model": {
-        const provider = node.kind === "ping-model" ? "ping" : "ollama";
+      case "ping-model":
+      case "omlx-model": {
+        const provider =
+          node.kind === "ping-model"
+            ? "ping"
+            : node.kind === "omlx-model"
+              ? "omlx"
+              : "ollama";
         try {
           const { state, service } = await this.service.selectHarnessModel({
             provider,
@@ -1899,6 +2056,7 @@ export class ModelConfigModal implements ActiveModalController {
         (node.kind === "section" ||
           node.kind === "ollama-branch" ||
           node.kind === "ping-branch" ||
+          node.kind === "omlx-branch" ||
           node.kind === "vercel-branch" ||
           node.kind === "vercel-group") &&
         !this.expandedLeft.has(node.key)
@@ -1916,6 +2074,7 @@ export class ModelConfigModal implements ActiveModalController {
         (node.kind === "section" ||
           node.kind === "ollama-branch" ||
           node.kind === "ping-branch" ||
+          node.kind === "omlx-branch" ||
           node.kind === "vercel-branch" ||
           node.kind === "vercel-group") &&
         this.expandedLeft.has(node.key)
@@ -1945,7 +2104,7 @@ export class ModelConfigModal implements ActiveModalController {
     if (key.name === "r" && !key.ctrl && !key.meta) {
       key.preventDefault();
       this.setLeftFeedback(
-        "Refreshing Ollama, Ping & Vercel models...",
+        "Refreshing Ollama, Ping, oMLX & Vercel models...",
         theme.textMuted,
       );
       void this.loadAsyncData(true);

@@ -7,8 +7,8 @@ import type {
 
 /**
  * Shared chat client for servers that speak the OpenAI `/chat/completions`
- * protocol (Vercel AI Gateway, Ping, ...). Subclasses add provider-specific
- * auth checks, defaults and health checks.
+ * protocol (Vercel AI Gateway, Ping, oMLX, ...). Subclasses add
+ * provider-specific auth checks, defaults and health checks.
  */
 
 export interface OpenAiCompatibleProviderConfig {
@@ -32,10 +32,14 @@ export interface OpenAiModelListEntry {
   id?: string;
   name?: string;
   owned_by?: string;
+  type?: string;
+  model_type?: string;
   context_length?: number;
   context_window?: number;
   max_model_len?: number;
+  max_context_length?: number;
   max_tokens?: number;
+  capabilities?: string[];
   meta?: Record<string, unknown>;
 }
 

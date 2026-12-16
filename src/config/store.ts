@@ -9,6 +9,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_OLLAMA_HOST, DEFAULT_OLLAMA_MODEL } from "../models/ollama.ts";
+import { resolveOmlxBaseUrl } from "../models/omlx.ts";
 import { DEFAULT_PING_BASE_URL } from "../models/ping.ts";
 import type {
   ConfiguredMediaModel,
@@ -31,6 +32,7 @@ export const DEFAULT_VERCEL_GATEWAY_URL = "https://ai-gateway.vercel.sh/v1";
 const VALID_HARNESS_PROVIDERS = new Set<HarnessProviderType>([
   "ollama",
   "ping",
+  "omlx",
   "vercel",
 ]);
 
@@ -81,6 +83,9 @@ export function createDefaultConfig(
           /\/+$/,
           "",
         ),
+      },
+      omlx: {
+        baseUrl: resolveOmlxBaseUrl(env.OMLX_BASE_URL, env),
       },
       vercel: {
         baseUrl: (
@@ -196,6 +201,7 @@ export function normalizeConfig(
   const rawProviders = isRecord(raw.providers) ? raw.providers : {};
   const rawOllama = isRecord(rawProviders.ollama) ? rawProviders.ollama : {};
   const rawPing = isRecord(rawProviders.ping) ? rawProviders.ping : {};
+  const rawOmlx = isRecord(rawProviders.omlx) ? rawProviders.omlx : {};
   const rawVercel = isRecord(rawProviders.vercel) ? rawProviders.vercel : {};
 
   return {
@@ -210,6 +216,12 @@ export function normalizeConfig(
       },
       ping: {
         baseUrl: normalizeUrl(rawPing.baseUrl, defaults.providers.ping.baseUrl),
+      },
+      omlx: {
+        baseUrl:
+          typeof rawOmlx.baseUrl === "string" && rawOmlx.baseUrl.trim()
+            ? resolveOmlxBaseUrl(rawOmlx.baseUrl, env)
+            : defaults.providers.omlx.baseUrl,
       },
       vercel: {
         baseUrl: normalizeUrl(
@@ -231,6 +243,13 @@ export function normalizeAuth(raw: unknown): GafferAuth {
       typeof raw.vercel.apiKey === "string" ? raw.vercel.apiKey.trim() : "";
     if (apiKey) {
       auth.vercel = { apiKey };
+    }
+  }
+  if (isRecord(raw.omlx)) {
+    const apiKey =
+      typeof raw.omlx.apiKey === "string" ? raw.omlx.apiKey.trim() : "";
+    if (apiKey) {
+      auth.omlx = { apiKey };
     }
   }
   return auth;
@@ -373,6 +392,30 @@ export class ConfigStore {
       next.vercel = { apiKey: trimmed };
     } else {
       delete next.vercel;
+    }
+    return this.saveAuth(next);
+  }
+
+  resolveOmlxApiKey(auth?: GafferAuth): ResolvedApiKey {
+    const fromAuth = auth?.omlx?.apiKey?.trim();
+    if (fromAuth) {
+      return { apiKey: fromAuth, source: "auth" };
+    }
+    const fromEnv = this.env.OMLX_API_KEY?.trim();
+    if (fromEnv) {
+      return { apiKey: fromEnv, source: "env" };
+    }
+    return { source: "none" };
+  }
+
+  async setOmlxApiKey(apiKey: string): Promise<GafferAuth> {
+    const current = await this.loadAuth();
+    const trimmed = apiKey.trim();
+    const next: GafferAuth = { ...current };
+    if (trimmed) {
+      next.omlx = { apiKey: trimmed };
+    } else {
+      delete next.omlx;
     }
     return this.saveAuth(next);
   }

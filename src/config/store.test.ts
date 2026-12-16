@@ -109,6 +109,40 @@ describe("ConfigStore", () => {
     });
   });
 
+  it("stores optional oMLX API key in auth.json and falls back to OMLX_API_KEY env var", async () => {
+    const fakeHome = await createTempHome();
+    const store = new ConfigStore({
+      homeDir: fakeHome,
+      env: { OMLX_API_KEY: "omlx_env_fallback_9999" },
+    });
+    const init = await store.initialize();
+    expect(store.resolveOmlxApiKey(init.auth)).toEqual({
+      apiKey: "omlx_env_fallback_9999",
+      source: "env",
+    });
+
+    await store.setVercelApiKey("vck_keep_me_1234");
+    const withOmlx = await store.setOmlxApiKey("omlx_auth_secret_5678");
+    expect(store.resolveOmlxApiKey(withOmlx)).toEqual({
+      apiKey: "omlx_auth_secret_5678",
+      source: "auth",
+    });
+    expect(store.resolveVercelApiKey(withOmlx)).toEqual({
+      apiKey: "vck_keep_me_1234",
+      source: "auth",
+    });
+
+    const configRaw = await readFile(store.configPath, "utf8");
+    expect(configRaw).not.toContain("omlx_auth_secret_5678");
+
+    const clearedOmlx = await store.setOmlxApiKey("");
+    expect(clearedOmlx).toEqual({ vercel: { apiKey: "vck_keep_me_1234" } });
+    expect(store.resolveOmlxApiKey(clearedOmlx)).toEqual({
+      apiKey: "omlx_env_fallback_9999",
+      source: "env",
+    });
+  });
+
   it("adds, deduplicates, and removes configured media models in config.json", async () => {
     const fakeHome = await createTempHome();
     const store = new ConfigStore({ homeDir: fakeHome, env: {} });

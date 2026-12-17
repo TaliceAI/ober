@@ -2,13 +2,9 @@ import { resolve } from "node:path";
 import {
   BoxRenderable,
   ScrollBoxRenderable,
-  TextRenderable,
   TextareaRenderable,
-  bold,
   createCliRenderer,
   defaultTextareaKeyBindings,
-  fg,
-  t,
   type CliRenderer,
   type KeyEvent,
 } from "@opentui/core";
@@ -28,7 +24,6 @@ import {
   HelpModal,
   type ActiveModalController,
 } from "./info-modals.ts";
-import { LoadingMessage } from "./loading.ts";
 import { ModelConfigModal } from "./model-modal.ts";
 import { PlanPanel } from "./plan-panel.ts";
 import { PluginsModal } from "./plugins-modal.ts";
@@ -44,7 +39,7 @@ import {
   type SelectionClipboardController,
 } from "./selection-clipboard.ts";
 import { theme } from "./theme.ts";
-import { ToolExecutionWidget } from "./tool-output.ts";
+import { WorkspaceFeedController } from "./workspace-feed.ts";
 
 export interface StartTuiOptions {
   projectDir?: string;
@@ -98,36 +93,17 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
 
   const sessionId = agent.memory.sessionId;
 
-  let activeLoading: LoadingMessage | null = null;
-  let activeStreamText: TextRenderable | null = null;
   let activeQuestion: QuestionWidget | null = null;
   let activeModal: ActiveModalController | null = null;
   let activeModalKind: HeaderMenuAction | null = null;
   let planPanel: PlanPanel | null = null;
   let projectFilesPanel: ProjectFilesPanel | null = null;
-  const activeToolWidgets = new Map<string, ToolExecutionWidget>();
+  let feedController: WorkspaceFeedController | null = null;
   let isDestroyed = false;
   let activeTurnController: AbortController | null = null;
   let healthCheckSeq = 0;
   let selectionClipboard: SelectionClipboardController | null = null;
   let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const stopActiveToolWidgets = () => {
-    for (const widget of activeToolWidgets.values()) {
-      widget.stop();
-    }
-    activeToolWidgets.clear();
-  };
-
-  const clearLoading = () => {
-    if (!activeLoading) return;
-    activeLoading.stop();
-    if (!isDestroyed) {
-      feedBox.remove(activeLoading.element);
-      activeLoading.destroy();
-    }
-    activeLoading = null;
-  };
 
   const clearActiveQuestion = () => {
     if (!activeQuestion) return;
@@ -163,9 +139,9 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       selectionClipboard = null;
       renderer.keyInput.off("keypress", handleGlobalKeypress);
       closeModal(false);
-      stopActiveToolWidgets();
       clearActiveQuestion();
-      clearLoading();
+      feedController?.destroy();
+      feedController = null;
       planPanel?.destroy();
       planPanel = null;
       projectFilesPanel?.destroy();
@@ -277,200 +253,34 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     },
   });
 
+  feedController = new WorkspaceFeedController({
+    renderer,
+    feedBox,
+    getAssistantLabel: () => `Gaffer (${activeService.model})`,
+    getTool: (name) => agent.getTool(name),
+    setStatus: (label, color) => setStatus(label, color),
+    onPlanState: (status) => {
+      planPanel?.setApprovalStatus(status);
+      void planPanel?.refresh();
+    },
+    onRefreshPanels: () => {
+      void planPanel?.refresh();
+      void projectFilesPanel?.refresh();
+    },
+  });
+
   const appendMessage = (
     role: "system" | "user" | "assistant" | "tool" | "error",
     text: string,
     labelOverride?: string,
   ) => {
-    const msgBox = new BoxRenderable(renderer, {
-      width: "100%",
-      flexDirection: "column",
-      paddingLeft: 1,
-      paddingRight: 1,
-      marginBottom: 1,
-    });
-
-    const label =
-      role === "user"
-        ? t`${bold(fg(theme.accentSecondary)(labelOverride ?? "You"))}`
-        : role === "assistant"
-          ? t`${bold(fg(theme.accent)(labelOverride ?? `Gaffer (${activeService.model})`))}`
-          : role === "tool"
-            ? t`${bold(fg(theme.warning)(labelOverride ?? "Tool"))}`
-            : role === "error"
-              ? t`${bold(fg(theme.error)(labelOverride ?? "Error"))}`
-              : t`${bold(fg(theme.textMuted)(labelOverride ?? "System"))}`;
-
-    msgBox.add(new TextRenderable(renderer, { content: label }));
-    msgBox.add(
-      new TextRenderable(renderer, {
-        content: text,
-        fg:
-          role === "user" || role === "assistant"
-            ? theme.text
-            : theme.textMuted,
-        wrapMode: "word",
-      }),
-    );
-    feedBox.add(msgBox);
-  };
-
-  const showLoading = (message = "Thinking") => {
-    clearLoading();
-    activeLoading = new LoadingMessage(renderer, {
-      label: `Gaffer (${activeService.model})`,
-      message,
-    });
-    feedBox.add(activeLoading.element);
-  };
-
-  const startStreamingMessage = (initialText: string): TextRenderable => {
-    const msgBox = new BoxRenderable(renderer, {
-      width: "100%",
-      flexDirection: "column",
-      paddingLeft: 1,
-      paddingRight: 1,
-      marginBottom: 1,
-    });
-    msgBox.add(
-      new TextRenderable(renderer, {
-        content: t`${bold(fg(theme.accent)(`Gaffer (${activeService.model})`))}`,
-      }),
-    );
-    const bodyText = new TextRenderable(renderer, {
-      content: initialText,
-      fg: theme.text,
-      wrapMode: "word",
-    });
-    msgBox.add(bodyText);
-    feedBox.add(msgBox);
-    return bodyText;
+    feedController?.appendMessage(role, text, labelOverride);
   };
 
   // Subscribe TUI workspace & header to AgentLoop events
   agent.onEvent((event) => {
     if (isDestroyed) return;
-    switch (event.type) {
-      case "turn:start":
-        activeStreamText = null;
-        setStatus(`THINKING (step ${event.step})`, theme.warning);
-        showLoading("Thinking");
-        break;
-      case "message:delta":
-        clearLoading();
-        setStatus("STREAMING", theme.accent);
-        if (!activeStreamText) {
-          activeStreamText = startStreamingMessage(event.accumulated);
-        } else {
-          activeStreamText.content = event.accumulated;
-        }
-        break;
-      case "message":
-        if (event.message.role === "user") {
-          appendMessage("user", event.message.content);
-        } else if (event.message.role === "assistant") {
-          clearLoading();
-          if (activeStreamText) {
-            activeStreamText.content = event.message.content;
-            activeStreamText = null;
-          } else if (event.message.content.trim()) {
-            appendMessage("assistant", event.message.content);
-          }
-        }
-        break;
-      case "tool:start": {
-        clearLoading();
-        activeStreamText = null;
-        if (event.call.name === "ask_question") {
-          setStatus("WAITING FOR INPUT", theme.accentSecondary);
-          break;
-        }
-        if (event.call.name === "request_plan_approval") {
-          setStatus("WAITING FOR PLAN APPROVAL", theme.warning);
-          break;
-        }
-        setStatus(`TOOL: ${event.call.name}`, theme.accentSecondary);
-        const existing = activeToolWidgets.get(event.call.id);
-        existing?.stop();
-        const toolWidget = new ToolExecutionWidget(
-          renderer,
-          event.call,
-          agent.getTool(event.call.name),
-        );
-        activeToolWidgets.set(event.call.id, toolWidget);
-        feedBox.add(toolWidget.element);
-        break;
-      }
-      case "tool:output": {
-        const toolWidget = activeToolWidgets.get(event.toolCallId);
-        toolWidget?.appendOutput(event.chunk);
-        break;
-      }
-      case "tool:end": {
-        void planPanel?.refresh();
-        void projectFilesPanel?.refresh();
-        if (
-          (event.result.name === "ask_question" ||
-            event.result.name === "request_plan_approval") &&
-          event.result.ok
-        ) {
-          break;
-        }
-        const toolWidget = activeToolWidgets.get(event.result.toolCallId);
-        if (toolWidget) {
-          toolWidget.finish(event.result);
-          activeToolWidgets.delete(event.result.toolCallId);
-        } else {
-          appendMessage(
-            event.result.ok ? "tool" : "error",
-            event.result.ok
-              ? `${event.result.name} completed in ${event.result.durationMs}ms`
-              : `${event.result.name} failed: ${event.result.error}`,
-          );
-        }
-        break;
-      }
-      case "plan:state":
-        planPanel?.setApprovalStatus(event.status);
-        void planPanel?.refresh();
-        break;
-      case "guardrail:blocked":
-        clearLoading();
-        stopActiveToolWidgets();
-        activeStreamText = null;
-        appendMessage("error", `[${event.stage}] ${event.reason}`, "Guardrail");
-        setStatus("BLOCKED", theme.error);
-        break;
-      case "context:compacted":
-        clearLoading();
-        activeStreamText = null;
-        appendMessage(
-          "system",
-          `Compacted context (~${event.beforeTokens} -> ~${event.afterTokens} tokens / ${event.contextWindow} window, ${event.messagesBefore} -> ${event.messagesAfter} msgs).`,
-          "Context",
-        );
-        showLoading(
-          event.reason === "overflow_retry"
-            ? "Retrying with compacted context"
-            : "Thinking",
-        );
-        break;
-      case "turn:complete":
-        clearLoading();
-        stopActiveToolWidgets();
-        activeStreamText = null;
-        void planPanel?.refresh();
-        void projectFilesPanel?.refresh();
-        setStatus("READY", theme.success);
-        break;
-      case "error":
-        clearLoading();
-        stopActiveToolWidgets();
-        activeStreamText = null;
-        appendMessage("error", event.error.message);
-        setStatus("ERROR", theme.error);
-        break;
-    }
+    feedController?.handleAgentEvent(event);
   });
 
   // Bottom: Multi-line Chat Input
@@ -783,8 +593,8 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       };
     }
 
-    clearLoading();
-    activeStreamText = null;
+    feedController?.clearLoading();
+    feedController?.resetStream();
     await planPanel?.refresh();
     setStatus("WAITING FOR INPUT", theme.accentSecondary);
 
@@ -809,7 +619,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
           resolvedAnswer.cancelled ? "(Cancelled)" : resolvedAnswer.answer,
           "You · Answer",
         );
-        showLoading("Continuing");
+        feedController?.showLoading("Continuing", { sticky: true });
       }
     }
   });

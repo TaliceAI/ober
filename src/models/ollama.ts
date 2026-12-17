@@ -260,6 +260,8 @@ export class OllamaProvider implements ModelProvider {
     }>;
     signal?: AbortSignal;
     onToken?: (token: string) => void;
+    onThinking?: (delta: string) => void;
+    onToolCallDelta?: (delta: { index: number; name?: string }) => void;
   }): Promise<ModelResponse> {
     const messages = [
       { role: "system", content: input.systemPrompt },
@@ -292,7 +294,9 @@ export class OllamaProvider implements ModelProvider {
           }))
         : undefined;
 
-    const shouldStream = Boolean(input.onToken);
+    const shouldStream = Boolean(
+      input.onToken || input.onThinking || input.onToolCallDelta,
+    );
 
     const options: Record<string, unknown> = {
       num_ctx: this.numCtx,
@@ -330,12 +334,20 @@ export class OllamaProvider implements ModelProvider {
       return this.toModelResponse(data);
     }
 
-    return this.consumeStream(response.body, input.onToken!);
+    return this.consumeStream(response.body, {
+      onToken: input.onToken,
+      onThinking: input.onThinking,
+      onToolCallDelta: input.onToolCallDelta,
+    });
   }
 
   private async consumeStream(
     body: ReadableStream<Uint8Array>,
-    onToken: (token: string) => void,
+    callbacks: {
+      onToken?: (token: string) => void;
+      onThinking?: (delta: string) => void;
+      onToolCallDelta?: (delta: { index: number; name?: string }) => void;
+    },
   ): Promise<ModelResponse> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
@@ -360,16 +372,23 @@ export class OllamaProvider implements ModelProvider {
       const thinkingDelta = chunk.message?.thinking;
       if (thinkingDelta) {
         fullThinking += thinkingDelta;
+        callbacks.onThinking?.(thinkingDelta);
       }
 
       const delta = chunk.message?.content;
       if (delta) {
         fullText += delta;
-        onToken(delta);
+        callbacks.onToken?.(delta);
       }
 
       if (chunk.message?.tool_calls?.length) {
-        rawToolCalls.push(...chunk.message.tool_calls);
+        for (const tc of chunk.message.tool_calls) {
+          const index = rawToolCalls.length;
+          rawToolCalls.push(tc);
+          if (tc.function?.name) {
+            callbacks.onToolCallDelta?.({ index, name: tc.function.name });
+          }
+        }
       }
 
       if (chunk.done === true) {

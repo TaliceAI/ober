@@ -42,6 +42,39 @@ export interface InvokeModelParams {
 /** Shrink ratios applied to the current size when retrying after a failure. */
 const OVERFLOW_SHRINK_RATIO = 0.5;
 const TRUNCATION_SHRINK_RATIO = 0.55;
+const DEFAULT_THINKING_PREVIEW_CHARS = 96;
+
+/**
+ * Extracts a compact single-line live preview from the latest non-empty line
+ * of a model's reasoning stream, keeping a sliding tail window when long.
+ */
+export function extractThinkingPreview(
+  raw: string,
+  maxChars = DEFAULT_THINKING_PREVIEW_CHARS,
+): string {
+  if (!raw) return "";
+  const lines = raw.split(/\r?\n/);
+  let latest = "";
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const trimmed = lines[i]?.trim() ?? "";
+    if (trimmed) {
+      latest = trimmed.replace(/\s+/g, " ");
+      break;
+    }
+  }
+  if (!latest || latest.length <= maxChars) return latest;
+
+  const windowLen = Math.max(1, maxChars - 1);
+  const startIdx = latest.length - windowLen;
+  let tail = latest.slice(startIdx);
+  if (startIdx > 0 && latest[startIdx - 1] !== " ") {
+    const firstSpace = tail.indexOf(" ");
+    if (firstSpace > 0 && firstSpace < Math.min(18, tail.length - 8)) {
+      tail = tail.slice(firstSpace + 1);
+    }
+  }
+  return `…${tail.trimStart()}`;
+}
 
 /**
  * Calls the model with a context-budgeted request. Compacts proactively when
@@ -118,6 +151,7 @@ export class ModelInvoker {
       try {
         response = await this.generate(
           provider,
+          step,
           prepared.systemPrompt,
           requestMessages,
           tools,
@@ -221,6 +255,13 @@ export class ModelInvoker {
             thinkingChars: response.thinking?.length ?? 0,
             nextTargetTokens: retry.targetTokens,
           });
+          this.deps.emit({
+            type: "activity",
+            step,
+            kind: "retrying",
+            label: "Retrying with compacted context",
+            detail: "Previous response hit token limit",
+          });
           prepared = retry.prepared;
           continue;
         }
@@ -245,21 +286,41 @@ export class ModelInvoker {
           outputTokens: response.usage?.outputTokens,
           thinkingChars: response.thinking?.length ?? 0,
         });
+        this.deps.emit({
+          type: "activity",
+          step,
+          kind: "retrying",
+          label: "Retrying step",
+          detail: `Empty model response (attempt ${emptyRetries}/${this.maxEmptyResponseRetries})`,
+        });
         continue;
       }
 
+      if (response.text !== undefined) {
+        const normalizedText = response.text.trim();
+        if (normalizedText !== response.text) {
+          return { ...response, text: normalizedText };
+        }
+      }
       return response;
     }
   }
 
   private generate(
     provider: ModelProvider,
+    step: number,
     systemPrompt: string,
     messages: AgentMessage[],
     tools: ToolDescriptorLike[],
     signal?: AbortSignal,
   ): Promise<ModelResponse> {
+    let hasVisibleText = false;
     let streamedText = "";
+    let thinkingText = "";
+    let lastThinkingPreview = "";
+    const streamingToolNames = new Map<number, string>();
+    let lastToolLabel = "";
+
     return provider.generate({
       messages,
       systemPrompt,
@@ -267,11 +328,52 @@ export class ModelInvoker {
       signal,
       onToken: (delta) => {
         if (!delta) return;
-        streamedText += delta;
+        let emittedDelta = delta;
+        if (!hasVisibleText) {
+          emittedDelta = delta.trimStart();
+          if (!emittedDelta) return;
+          hasVisibleText = true;
+        }
+        streamedText += emittedDelta;
         this.deps.emit({
           type: "message:delta",
-          delta,
+          delta: emittedDelta,
           accumulated: streamedText,
+        });
+      },
+      onThinking: (delta) => {
+        if (!delta) return;
+        thinkingText += delta;
+        const preview = extractThinkingPreview(thinkingText);
+        if (!preview || preview === lastThinkingPreview) return;
+        lastThinkingPreview = preview;
+        this.deps.emit({
+          type: "activity",
+          step,
+          kind: "thinking",
+          label: "Thinking",
+          detail: preview,
+        });
+      },
+      onToolCallDelta: ({ index, name }) => {
+        const cleanName = name?.trim();
+        if (!cleanName) return;
+        streamingToolNames.set(index, cleanName);
+        const uniqueNames = Array.from(
+          new Set(
+            Array.from(streamingToolNames.entries())
+              .sort(([a], [b]) => a - b)
+              .map(([, toolName]) => toolName),
+          ),
+        );
+        const label = `Preparing ${uniqueNames.join(", ")}`;
+        if (label === lastToolLabel) return;
+        lastToolLabel = label;
+        this.deps.emit({
+          type: "activity",
+          step,
+          kind: "preparing_tool",
+          label,
         });
       },
     });

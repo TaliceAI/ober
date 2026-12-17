@@ -125,14 +125,20 @@ describe("OllamaProvider", () => {
 
     const provider = new OllamaProvider();
     const streamed: string[] = [];
+    const thinkingStream: string[] = [];
+    const toolDeltas: Array<{ index: number; name?: string }> = [];
     const res = await provider.generate({
       messages: [{ id: "m1", role: "user", content: "hi", createdAt: 1 }],
       systemPrompt: "sys",
       tools: [],
       onToken: (delta) => streamed.push(delta),
+      onThinking: (delta) => thinkingStream.push(delta),
+      onToolCallDelta: (delta) => toolDeltas.push(delta),
     });
 
     expect(streamed.join("")).toBe("Hello world");
+    expect(thinkingStream).toEqual(["Step 1..."]);
+    expect(toolDeltas).toEqual([]);
     expect(res.text).toBe("Hello world");
     expect(res.thinking).toBe("Step 1...");
     expect(res.done).toBe(true);

@@ -124,6 +124,13 @@ export class ToolExecutor {
         toolCallId: call.id,
         toolName: call.name,
       });
+      emit({
+        type: "activity",
+        step,
+        kind: "loading_tool",
+        label: `Loading tool ${call.name}`,
+        detail: "Requesting schema via search",
+      });
       return toolMessage(call, JSON.stringify({ ok: false, error }));
     }
 

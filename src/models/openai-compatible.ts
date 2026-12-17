@@ -175,6 +175,8 @@ export class OpenAiCompatibleProvider implements ModelProvider {
     }>;
     signal?: AbortSignal;
     onToken?: (token: string) => void;
+    onThinking?: (delta: string) => void;
+    onToolCallDelta?: (delta: { index: number; name?: string }) => void;
   }): Promise<ModelResponse> {
     const messages = [
       { role: "system", content: input.systemPrompt },
@@ -220,7 +222,9 @@ export class OpenAiCompatibleProvider implements ModelProvider {
           }))
         : undefined;
 
-    const shouldStream = Boolean(input.onToken);
+    const shouldStream = Boolean(
+      input.onToken || input.onThinking || input.onToolCallDelta,
+    );
     const body: Record<string, unknown> = {
       model: this.model,
       messages,
@@ -255,7 +259,11 @@ export class OpenAiCompatibleProvider implements ModelProvider {
       return this.toModelResponse(data);
     }
 
-    return this.consumeStream(response.body, input.onToken!);
+    return this.consumeStream(response.body, {
+      onToken: input.onToken,
+      onThinking: input.onThinking,
+      onToolCallDelta: input.onToolCallDelta,
+    });
   }
 
   private toolCallId(index: number): string {
@@ -274,7 +282,11 @@ export class OpenAiCompatibleProvider implements ModelProvider {
 
   private async consumeStream(
     body: ReadableStream<Uint8Array>,
-    onToken: (token: string) => void,
+    callbacks: {
+      onToken?: (token: string) => void;
+      onThinking?: (delta: string) => void;
+      onToolCallDelta?: (delta: { index: number; name?: string }) => void;
+    },
   ): Promise<ModelResponse> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
@@ -310,11 +322,12 @@ export class OpenAiCompatibleProvider implements ModelProvider {
       const delta = choice?.delta;
       if (delta?.content) {
         fullText += delta.content;
-        onToken(delta.content);
+        callbacks.onToken?.(delta.content);
       }
       const reasoning = delta?.reasoning ?? delta?.reasoning_content;
       if (reasoning) {
         fullThinking += reasoning;
+        callbacks.onThinking?.(reasoning);
       }
 
       if (delta?.tool_calls?.length) {
@@ -325,12 +338,16 @@ export class OpenAiCompatibleProvider implements ModelProvider {
             name: "",
             arguments: "",
           };
+          const prevName = existing.name;
           if (tc.id) existing.id = tc.id;
           if (tc.function?.name) existing.name += tc.function.name;
           if (tc.function?.arguments) {
             existing.arguments += tc.function.arguments;
           }
           toolCallAccum.set(index, existing);
+          if (existing.name && existing.name !== prevName) {
+            callbacks.onToolCallDelta?.({ index, name: existing.name });
+          }
         }
       }
 

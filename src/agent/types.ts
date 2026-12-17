@@ -55,6 +55,8 @@ export interface ModelProvider {
     }>;
     signal?: AbortSignal;
     onToken?: (token: string) => void;
+    onThinking?: (delta: string) => void;
+    onToolCallDelta?: (delta: { index: number; name?: string }) => void;
   }): Promise<ModelResponse>;
 }
 
@@ -96,8 +98,18 @@ export type AskQuestionHandler = (
 
 export type ToolOutputStream = "stdout" | "stderr";
 
+export type AgentActivityKind =
+  "thinking" | "preparing_tool" | "loading_tool" | "retrying";
+
 export type AgentEvent =
   | { type: "turn:start"; step: number }
+  | {
+      type: "activity";
+      step: number;
+      kind: AgentActivityKind;
+      label: string;
+      detail?: string;
+    }
   | { type: "message"; message: AgentMessage }
   | { type: "message:delta"; delta: string; accumulated: string }
   | { type: "tool:start"; call: ToolCall }

@@ -4,6 +4,7 @@ import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentLoop } from "./loop.ts";
+import { extractThinkingPreview } from "./loop/model-invoker.ts";
 import { coreTools, createCoreToolRegistry } from "./tools/index.ts";
 import type {
   AgentEvent,
@@ -1003,5 +1004,208 @@ describe("AgentLoop message identity", () => {
 
     const storedIds = loop.memory.getMessages().map((m) => m.id);
     expect(storedIds).toEqual(emittedIds);
+  });
+});
+
+describe("Streaming whitespace suppression and ephemeral activity events", () => {
+  it("extracts the latest non-empty thinking line and clips long lines cleanly from the left", () => {
+    expect(extractThinkingPreview("")).toBe("");
+    expect(extractThinkingPreview("\n\n   \n")).toBe("");
+    expect(
+      extractThinkingPreview(
+        "\nFirst line of thoughts.\n\nLet me inspect   the workspace.\n\n",
+      ),
+    ).toBe("Let me inspect the workspace.");
+
+    const longLine =
+      "The user asked for a cyberpunk netrunner room image so I should first inspect configured models and existing workspace files.";
+    const clipped = extractThinkingPreview(longLine, 60);
+    expect(clipped.startsWith("…")).toBe(true);
+    expect(clipped.length).toBeLessThanOrEqual(60);
+    expect(clipped.endsWith("existing workspace files.")).toBe(true);
+  });
+
+  it("suppresses leading/whitespace-only deltas, trims stored messages, and emits ephemeral activity events", async () => {
+    const projectDir = await createTempDir("talice-gaffer-activity-");
+    let callCount = 0;
+
+    const provider: ModelProvider = {
+      name: "omlx:Qwen3.5-9B-MLX-4bit",
+      async generate(input): Promise<ModelResponse> {
+        callCount += 1;
+
+        // Step 1: emits thinking, "\n\n" separator, and an unloaded tool call
+        if (callCount === 1) {
+          input.onThinking?.("\n\n");
+          input.onThinking?.("I should inspect the workspace files first.");
+          input.onToken?.("\n\n");
+          input.onToolCallDelta?.({ index: 0, name: "list_files" });
+          return {
+            text: "\n\n",
+            thinking: "\n\nI should inspect the workspace files first.",
+            done: false,
+            doneReason: "tool_calls",
+            toolCalls: [{ id: "call_1", name: "list_files", args: {} }],
+          };
+        }
+
+        // Step 2: emits thinking, "\n\n", then calls `search` to load list_files
+        if (callCount === 2) {
+          input.onThinking?.("Loading list_files first.");
+          input.onToken?.("\n\n");
+          input.onToolCallDelta?.({ index: 0, name: "search" });
+          return {
+            text: "\n\n",
+            thinking: "Loading list_files first.",
+            done: false,
+            doneReason: "tool_calls",
+            toolCalls: [
+              { id: "call_2", name: "search", args: { tools: ["list_files"] } },
+            ],
+          };
+        }
+
+        // Step 3: whitespace-only thinking, prose wrapped in "\n\n", plus list_files call
+        if (callCount === 3) {
+          input.onThinking?.("\n\n\n");
+          input.onToken?.("\n\n");
+          input.onToken?.("Checking the workspace now.");
+          input.onToken?.("\n\n");
+          input.onToolCallDelta?.({ index: 0, name: "list_files" });
+          return {
+            text: "\n\nChecking the workspace now.\n\n",
+            thinking: "\n\n\n",
+            done: false,
+            doneReason: "tool_calls",
+            toolCalls: [{ id: "call_3", name: "list_files", args: {} }],
+          };
+        }
+
+        // Step 4: final answer starting with "\n\n"
+        input.onToken?.("\n\nWorkspace is empty.");
+        return {
+          text: "\n\nWorkspace is empty.",
+          done: true,
+          doneReason: "stop",
+        };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createCoreToolRegistry(),
+      logger: false,
+    });
+
+    const events: AgentEvent[] = [];
+    loop.onEvent((event) => events.push(event));
+
+    const result = await loop.runTurn("hello");
+
+    expect(result.ok).toBe(true);
+    expect(result.finalText).toBe("Workspace is empty.");
+
+    // Leading/whitespace-only "\n\n" chunks never produce empty message:delta events
+    const deltas = events.filter((e) => e.type === "message:delta");
+    expect(deltas.map((d) => d.accumulated)).toEqual([
+      "Checking the workspace now.",
+      "Checking the workspace now.\n\n",
+      "Workspace is empty.",
+    ]);
+
+    // Activity events cover thinking, tool preparation, and unloaded tool loading
+    const activities = events.filter((e) => e.type === "activity");
+    expect(activities).toEqual([
+      {
+        type: "activity",
+        step: 1,
+        kind: "thinking",
+        label: "Thinking",
+        detail: "I should inspect the workspace files first.",
+      },
+      {
+        type: "activity",
+        step: 1,
+        kind: "preparing_tool",
+        label: "Preparing list_files",
+      },
+      {
+        type: "activity",
+        step: 1,
+        kind: "loading_tool",
+        label: "Loading tool list_files",
+        detail: "Requesting schema via search",
+      },
+      {
+        type: "activity",
+        step: 2,
+        kind: "thinking",
+        label: "Thinking",
+        detail: "Loading list_files first.",
+      },
+      {
+        type: "activity",
+        step: 2,
+        kind: "preparing_tool",
+        label: "Preparing search",
+      },
+      {
+        type: "activity",
+        step: 3,
+        kind: "preparing_tool",
+        label: "Preparing list_files",
+      },
+    ]);
+
+    // Stored assistant messages are trimmed (no "\n\n" pollution in memory)
+    const assistantMessages = loop.memory
+      .getMessages()
+      .filter((m) => m.role === "assistant");
+    expect(assistantMessages.map((m) => m.content)).toEqual([
+      "",
+      "",
+      "Checking the workspace now.",
+      "Workspace is empty.",
+    ]);
+  });
+
+  it("emits a retrying activity event during transient empty-stop recovery", async () => {
+    const projectDir = await createTempDir("talice-gaffer-retry-activity-");
+    let calls = 0;
+    const provider: ModelProvider = {
+      name: "mock-provider",
+      async generate(): Promise<ModelResponse> {
+        calls += 1;
+        if (calls === 1) {
+          return { text: "\n\n", done: true, doneReason: "stop" };
+        }
+        return { text: "Recovered cleanly.", done: true, doneReason: "stop" };
+      },
+    };
+
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createCoreToolRegistry(),
+      logger: false,
+    });
+    const activities: Array<Extract<AgentEvent, { type: "activity" }>> = [];
+    loop.onEvent((e) => {
+      if (e.type === "activity") activities.push(e);
+    });
+
+    const result = await loop.runTurn("hi");
+    expect(result.ok).toBe(true);
+    expect(result.finalText).toBe("Recovered cleanly.");
+    expect(activities).toEqual([
+      {
+        type: "activity",
+        step: 1,
+        kind: "retrying",
+        label: "Retrying step",
+        detail: "Empty model response (attempt 1/2)",
+      },
+    ]);
   });
 });

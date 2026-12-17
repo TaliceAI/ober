@@ -264,11 +264,15 @@ describe("oMLX provider", () => {
     expect(provider.contextWindow).toBe(32_768);
 
     const streamed: string[] = [];
+    const thinkingStream: string[] = [];
+    const toolDeltas: Array<{ index: number; name?: string }> = [];
     const response = await provider.generate({
       messages: [{ id: "m1", role: "user", content: "List", createdAt: 1 }],
       systemPrompt: "sys",
       tools: [{ name: "list_files", description: "List project files" }],
       onToken: (tok) => streamed.push(tok),
+      onThinking: (delta) => thinkingStream.push(delta),
+      onToolCallDelta: (delta) => toolDeltas.push(delta),
     });
 
     expect(captured.url).toBe(`${DEFAULT_OMLX_BASE_URL}/chat/completions`);
@@ -276,6 +280,9 @@ describe("oMLX provider", () => {
     expect(captured.body.model).toBe("Qwen3-8B-4bit");
     expect(captured.body.stream_options).toEqual({ include_usage: true });
     expect(streamed.join("")).toBe("Checking files.");
+    expect(thinkingStream).toEqual(["Inspecting workspace."]);
+    // Fires once when tool name arrives, not again on subsequent argument-only chunks
+    expect(toolDeltas).toEqual([{ index: 0, name: "list_files" }]);
     expect(response.text).toBe("Checking files.");
     expect(response.thinking).toBe("Inspecting workspace.");
     expect(response.toolCalls).toHaveLength(1);

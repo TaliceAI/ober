@@ -4,6 +4,16 @@ All notable changes to Talice Gaffer are recorded here, newest first. Add an ent
 
 Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Removed**. Link a postmortem when there is one.
 
+## 2026-12-17
+
+### Added
+
+- **Ephemeral live activity feed (`src/agent/types.ts`, `src/tui/loading.ts`, `src/tui/workspace-feed.ts`)**: streamed model `thinking` previews, tool-call preparation (`Preparing <tool>`), unloaded workbench tool loading (`Loading tool <name>`), transient retries, and live elapsed time in an ephemeral Workspace indicator that disappears cleanly once tool output or real text appears.
+
+### Fixed
+
+- **Empty `Gaffer (...)` blocks on whitespace-only streaming responses**: suppressed leading/whitespace-only streaming tokens (such as `\n\n` emitted after `</think>` by thinking models like `Qwen3.5-9B-MLX-4bit` on oMLX), trimmed stored assistant text in `ModelInvoker`, and extracted `WorkspaceFeedController` so tool-call and unloaded-tool steps no longer leave blank assistant headers in the TUI.
+
 ## 2026-12-16
 
 ### Added

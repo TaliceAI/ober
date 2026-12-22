@@ -7,10 +7,10 @@ import {
   t,
   type RenderContext,
 } from "@opentui/core";
-import type { AgentTool } from "../agent/tools.ts";
-import type { AgentEvent, PlanApprovalStatus } from "../agent/types.ts";
+import type { AgentTool } from "../../agent/tools.ts";
+import type { AgentEvent, PlanApprovalStatus } from "../../agent/types.ts";
 import { LoadingMessage } from "./loading.ts";
-import { theme } from "./theme.ts";
+import { theme } from "../theme.ts";
 import { ToolExecutionWidget } from "./tool-output.ts";
 
 export type FeedMessageRole =

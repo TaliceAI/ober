@@ -9,11 +9,11 @@ import {
   type KeyEvent,
   type RenderContext,
 } from "@opentui/core";
-import type { PluginManager } from "../plugins/manager.ts";
-import type { PluginState } from "../plugins/types.ts";
+import type { PluginManager } from "../../plugins/manager.ts";
+import type { PluginState } from "../../plugins/types.ts";
 import type { ActiveModalController } from "./info-modals.ts";
 import { ModalDialog } from "./modal.ts";
-import { theme } from "./theme.ts";
+import { theme } from "../theme.ts";
 
 type FocusZone = "plugins" | "tools";
 

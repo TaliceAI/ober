@@ -9,7 +9,8 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 ### Changed
 
 - **Renamed Gaffer to OBER**: product name, TUI header/labels, system prompt, package name (`talice-ober`) and `Gaffer*` types (`OberConfig`, `OberAuth`, `OberPlugin`, `OberHeader`).
-- **Quit confirmation (`src/tui/quit-modal.ts`)**: Ctrl+C now opens a dialog instead of quitting immediately; pressing Ctrl+C again quits and Esc cancels.
+- **Quit confirmation (`src/tui/modal/quit-modal.ts`)**: Ctrl+C now opens a dialog instead of quitting immediately; pressing Ctrl+C again quits and Esc cancels.
+- **Reorganized `src/tui/`**: files are grouped into `modal/`, `components/`, `layouts/` and `utils/`; the main/sidebar split moved from `app.ts` to `layouts/app-layout.ts`. No behavior change.
 
 ## 2026-12-17
 

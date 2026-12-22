@@ -7,7 +7,7 @@ import {
   t,
   type RenderContext,
 } from "@opentui/core";
-import { theme } from "./theme.ts";
+import { theme } from "../theme.ts";
 
 export interface ModalDialogOptions {
   id: string;

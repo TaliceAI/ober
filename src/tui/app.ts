@@ -18,29 +18,30 @@ import {
   createSelectedToolRegistry,
   type PluginManager,
 } from "../plugins/index.ts";
-import { OberHeader, type HeaderMenuAction } from "./header.ts";
+import { OberHeader, type HeaderMenuAction } from "./components/header.ts";
 import {
   AboutModal,
   HelpModal,
   type ActiveModalController,
-} from "./info-modals.ts";
-import { ModelConfigModal } from "./model-modal.ts";
-import { PlanPanel } from "./plan-panel.ts";
-import { PluginsModal } from "./plugins-modal.ts";
-import { ProjectFilesPanel } from "./project-files-panel.ts";
-import { QuitModal, isQuitKey } from "./quit-modal.ts";
+} from "./modal/info-modals.ts";
+import { ModelConfigModal } from "./modal/model-modal.ts";
+import { PlanPanel } from "./components/plan-panel.ts";
+import { PluginsModal } from "./modal/plugins-modal.ts";
+import { ProjectFilesPanel } from "./components/project-files-panel.ts";
+import { QuitModal, isQuitKey } from "./modal/quit-modal.ts";
 import {
   createQuestionWidget,
   type QuestionWidget,
-} from "./question-widget.ts";
+} from "./components/question-widget.ts";
 import {
   attachSelectionClipboard,
   enableAreaSelection,
   formatCopiedFeedback,
   type SelectionClipboardController,
-} from "./selection-clipboard.ts";
+} from "./utils/selection-clipboard.ts";
+import { createAppLayout } from "./layouts/app-layout.ts";
 import { theme } from "./theme.ts";
-import { WorkspaceFeedController } from "./workspace-feed.ts";
+import { WorkspaceFeedController } from "./components/workspace-feed.ts";
 
 export interface StartTuiOptions {
   projectDir?: string;
@@ -167,27 +168,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     }
   });
 
-  // Root horizontal split: Main Area (60%) | Sidebar (40%)
-  const root = new BoxRenderable(renderer, {
-    id: "root",
-    width: "100%",
-    height: "100%",
-    flexDirection: "row",
-    padding: 1,
-    gap: 1,
-    backgroundColor: theme.bg,
-  });
-
-  // =========================================================================
-  // MAIN AREA (60% width)
-  // =========================================================================
-  const mainArea = new BoxRenderable(renderer, {
-    id: "main-area",
-    width: "60%",
-    height: "100%",
-    flexDirection: "column",
-    gap: 1,
-  });
+  const { root, mainArea, sidebar } = createAppLayout(renderer);
 
   // Top Header: Logo + Tagline + Clickable Menu Hint + Session Info + Project Dir
   const header = new OberHeader(renderer, {
@@ -695,17 +676,6 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   mainArea.add(feedBox);
   mainArea.add(inputWrapper);
 
-  // =========================================================================
-  // SIDEBAR (40% width): Plan (70% top) + Project Files (30% bottom)
-  // =========================================================================
-  const sidebar = new BoxRenderable(renderer, {
-    id: "sidebar",
-    width: "40%",
-    height: "100%",
-    flexDirection: "column",
-    gap: 1,
-  });
-
   // Sidebar Top (70%): Live PLAN.md viewer
   planPanel = new PlanPanel(renderer, { projectDir, height: "70%" });
 
@@ -716,8 +686,6 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   sidebar.add(projectFilesPanel.element);
 
   // Mount layout and focus multi-line chat input
-  root.add(mainArea);
-  root.add(sidebar);
   renderer.root.add(root);
 
   focusChatInput();

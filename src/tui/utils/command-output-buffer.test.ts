@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { createDefaultToolRegistryWithPlugins } from "../plugins/index.ts";
+import { createDefaultToolRegistryWithPlugins } from "../../plugins/index.ts";
 import { CommandOutputBuffer } from "./command-output-buffer.ts";
-import { formatToolCommandSummary } from "./tool-output.ts";
+import { formatToolCommandSummary } from "../components/tool-output.ts";
 
 describe("CommandOutputBuffer", () => {
   it("accumulates multi-line chunks and preserves partial lines across chunks", () => {

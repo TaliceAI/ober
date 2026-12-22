@@ -16,8 +16,8 @@ import type {
   QuestionAnswer,
   QuestionOption,
   QuestionRequest,
-} from "../agent/types.ts";
-import { theme } from "./theme.ts";
+} from "../../agent/types.ts";
+import { theme } from "../theme.ts";
 
 const CUSTOM_OPTION_SENTINEL = "__ober_custom_answer__";
 

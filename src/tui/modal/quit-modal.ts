@@ -9,7 +9,7 @@ import {
 } from "@opentui/core";
 import type { ActiveModalController } from "./info-modals.ts";
 import { ModalDialog } from "./modal.ts";
-import { theme } from "./theme.ts";
+import { theme } from "../theme.ts";
 
 export interface QuitModalOptions {
   onQuit: () => void;

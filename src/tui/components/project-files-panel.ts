@@ -12,8 +12,8 @@ import {
   type RenderContext,
 } from "@opentui/core";
 import { PLAN_FILENAME } from "./plan-panel.ts";
-import { openWithSystem, type SystemOpenResult } from "./system-open.ts";
-import { theme } from "./theme.ts";
+import { openWithSystem, type SystemOpenResult } from "../utils/system-open.ts";
+import { theme } from "../theme.ts";
 
 export const EMPTY_PROJECT_FILES_MESSAGE = "No project files yet";
 export const OPEN_FOLDER_LABEL = "[open]";

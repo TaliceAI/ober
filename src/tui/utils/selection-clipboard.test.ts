@@ -15,8 +15,8 @@ import {
   type HostClipboardWriteResult,
 } from "@opentui/core";
 import { createTestRenderer } from "@opentui/core/testing";
-import { AboutModal } from "./info-modals.ts";
-import { PLAN_FILENAME, PlanPanel } from "./plan-panel.ts";
+import { AboutModal } from "../modal/info-modals.ts";
+import { PLAN_FILENAME, PlanPanel } from "../components/plan-panel.ts";
 import {
   attachSelectionClipboard,
   createTuiClipboardWriter,
@@ -25,7 +25,7 @@ import {
   type ClipboardWriter,
   type SelectionCopyEvent,
 } from "./selection-clipboard.ts";
-import { theme } from "./theme.ts";
+import { theme } from "../theme.ts";
 
 const tempDirs: string[] = [];
 

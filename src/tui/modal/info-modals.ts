@@ -9,11 +9,11 @@ import {
   type KeyEvent,
   type RenderContext,
 } from "@opentui/core";
-import type { ModelSelectionState } from "../models/selection-service.ts";
-import type { PluginState } from "../plugins/types.ts";
+import type { ModelSelectionState } from "../../models/selection-service.ts";
+import type { PluginState } from "../../plugins/types.ts";
 import { ModalDialog } from "./modal.ts";
-import { enableAreaSelection } from "./selection-clipboard.ts";
-import { theme } from "./theme.ts";
+import { enableAreaSelection } from "../utils/selection-clipboard.ts";
+import { theme } from "../theme.ts";
 
 export interface ActiveModalController {
   readonly element: BoxRenderable;

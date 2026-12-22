@@ -7,10 +7,10 @@ import {
   t,
   type RenderContext,
 } from "@opentui/core";
-import type { AgentTool } from "../agent/tools.ts";
-import type { ToolCall, ToolResult } from "../agent/types.ts";
-import { CommandOutputBuffer } from "./command-output-buffer.ts";
-import { theme } from "./theme.ts";
+import type { AgentTool } from "../../agent/tools.ts";
+import type { ToolCall, ToolResult } from "../../agent/types.ts";
+import { CommandOutputBuffer } from "../utils/command-output-buffer.ts";
+import { theme } from "../theme.ts";
 
 const SPINNER_FRAMES = [
   "▱▱▱▱▱▱▱",

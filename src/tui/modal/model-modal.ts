@@ -14,16 +14,16 @@ import {
 import type {
   ConfiguredMediaModel,
   MediaModelCategory,
-} from "../config/types.ts";
-import type { OllamaDiscoveryResult } from "../models/ollama.ts";
-import type { OmlxDiscoveryResult } from "../models/omlx.ts";
-import type { PingDiscoveryResult } from "../models/ping.ts";
+} from "../../config/types.ts";
+import type { OllamaDiscoveryResult } from "../../models/ollama.ts";
+import type { OmlxDiscoveryResult } from "../../models/omlx.ts";
+import type { PingDiscoveryResult } from "../../models/ping.ts";
 import type {
   ModelSelectionService,
   ModelSelectionState,
   VercelCatalogSnapshot,
-} from "../models/selection-service.ts";
-import type { ManagedModelService } from "../models/types.ts";
+} from "../../models/selection-service.ts";
+import type { ManagedModelService } from "../../models/types.ts";
 import {
   FALLBACK_VERCEL_MODELS,
   MEDIA_CATEGORY_LABELS,
@@ -33,10 +33,10 @@ import {
   searchMediaCatalog,
   type MediaCatalogItem,
   type VercelHarnessGroupId,
-} from "../models/vercel.ts";
+} from "../../models/vercel.ts";
 import type { ActiveModalController } from "./info-modals.ts";
 import { ModalDialog } from "./modal.ts";
-import { theme } from "./theme.ts";
+import { theme } from "../theme.ts";
 
 const DOUBLE_CLICK_MS = 400;
 

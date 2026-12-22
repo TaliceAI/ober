@@ -11,9 +11,9 @@ import {
   t,
   type RenderContext,
 } from "@opentui/core";
-import type { PlanApprovalStatus } from "../agent/types.ts";
-import { enableAreaSelection } from "./selection-clipboard.ts";
-import { theme } from "./theme.ts";
+import type { PlanApprovalStatus } from "../../agent/types.ts";
+import { enableAreaSelection } from "../utils/selection-clipboard.ts";
+import { theme } from "../theme.ts";
 
 export const PLAN_FILENAME = "PLAN.md";
 export const EMPTY_PLAN_MESSAGE =

@@ -4,15 +4,15 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestRenderer } from "@opentui/core/testing";
-import { createCoreToolRegistry } from "../agent/tools/index.ts";
-import { ModelSelectionService } from "../models/selection-service.ts";
-import { FALLBACK_VERCEL_MODELS } from "../models/vercel.ts";
+import { createCoreToolRegistry } from "../../agent/tools/index.ts";
+import { ModelSelectionService } from "../../models/selection-service.ts";
+import { FALLBACK_VERCEL_MODELS } from "../../models/vercel.ts";
 import {
   createDefaultPluginManager,
   createFfmpegPlugin,
   PluginManager,
-} from "../plugins/index.ts";
-import { OberHeader, type HeaderMenuAction } from "./header.ts";
+} from "../../plugins/index.ts";
+import { OberHeader, type HeaderMenuAction } from "../components/header.ts";
 import { AboutModal, HelpModal } from "./info-modals.ts";
 import { ModelConfigModal } from "./model-modal.ts";
 import { PluginsModal } from "./plugins-modal.ts";

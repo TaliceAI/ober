@@ -9,7 +9,7 @@ import {
   TextRenderable,
   underline,
 } from "@opentui/core";
-import { theme } from "./theme.ts";
+import { theme } from "../theme.ts";
 
 export type HeaderMenuAction = "model" | "plugins" | "about" | "help";
 

@@ -38,6 +38,8 @@ import type { ActiveModalController } from "./info-modals.ts";
 import { ModalDialog } from "./modal.ts";
 import { theme } from "./theme.ts";
 
+const DOUBLE_CLICK_MS = 400;
+
 type FocusZone = "left-tree" | "vercel-key" | "right-search" | "right-added";
 
 type LeftTreeNode =
@@ -265,6 +267,11 @@ export class ModelConfigModal implements ActiveModalController {
   private focusZone: FocusZone = "left-tree";
   private editingVercelKey = false;
   private savingVercelKey = false;
+  private lastTreeClick: {
+    key: string;
+    at: number;
+    activation: Promise<boolean>;
+  } | null = null;
   private abortController = new AbortController();
   private destroyed = false;
 
@@ -1045,7 +1052,7 @@ export class ModelConfigModal implements ActiveModalController {
           this.treeScroll.focus();
         }
         this.updatePanelBorders();
-        void this.activateLeftNode(node);
+        this.handleTreeNodeClick(node);
       };
 
       const row = new BoxRenderable(this.ctx, {
@@ -1757,7 +1764,35 @@ export class ModelConfigModal implements ActiveModalController {
     this.updatePanelBorders();
   }
 
-  private async activateLeftNode(node: LeftTreeNode): Promise<void> {
+  /** Single click activates a node; double-clicking a model also closes. */
+  private handleTreeNodeClick(node: LeftTreeNode): void {
+    const now = performance.now();
+    const previous = this.lastTreeClick;
+    const isModel =
+      node.kind === "ollama-model" ||
+      node.kind === "ping-model" ||
+      node.kind === "omlx-model" ||
+      node.kind === "vercel-model";
+
+    if (
+      isModel &&
+      previous?.key === node.key &&
+      now - previous.at <= DOUBLE_CLICK_MS
+    ) {
+      // The first click already started the selection; close once it succeeds.
+      this.lastTreeClick = null;
+      void previous.activation.then((selected) => {
+        if (selected && !this.destroyed) this.options.onClose();
+      });
+      return;
+    }
+
+    const activation = this.activateLeftNode(node);
+    this.lastTreeClick = { key: node.key, at: now, activation };
+  }
+
+  /** Resolves to true only when a harness model was selected. */
+  private async activateLeftNode(node: LeftTreeNode): Promise<boolean> {
     switch (node.kind) {
       case "section":
       case "ollama-branch":
@@ -1771,7 +1806,7 @@ export class ModelConfigModal implements ActiveModalController {
           this.expandedLeft.add(node.key);
         }
         this.renderLeftTree();
-        return;
+        return false;
       }
       case "info": {
         if (node.action === "retry-ollama") {
@@ -1786,7 +1821,7 @@ export class ModelConfigModal implements ActiveModalController {
         } else if (node.action === "focus-vercel-key") {
           this.openVercelKeyEditor();
         }
-        return;
+        return false;
       }
       case "ollama-model":
       case "ping-model":
@@ -1802,7 +1837,7 @@ export class ModelConfigModal implements ActiveModalController {
             provider,
             model: node.model,
           });
-          if (this.destroyed) return;
+          if (this.destroyed) return false;
           this.state = state;
           this.renderActiveHarnessBanner();
           this.renderLeftTree();
@@ -1811,13 +1846,14 @@ export class ModelConfigModal implements ActiveModalController {
             theme.success,
           );
           this.options.onHarnessModelChanged?.(service, state);
+          return true;
         } catch (err) {
           this.setLeftFeedback(
             err instanceof Error ? err.message : String(err),
             theme.error,
           );
         }
-        return;
+        return false;
       }
       case "vercel-model": {
         if (!this.state.vercelConfigured) {
@@ -1826,14 +1862,14 @@ export class ModelConfigModal implements ActiveModalController {
             theme.warning,
           );
           this.openVercelKeyEditor();
-          return;
+          return false;
         }
         try {
           const { state, service } = await this.service.selectHarnessModel({
             provider: "vercel",
             model: node.modelId,
           });
-          if (this.destroyed) return;
+          if (this.destroyed) return false;
           this.state = state;
           this.renderActiveHarnessBanner();
           this.renderLeftTree();
@@ -1842,13 +1878,14 @@ export class ModelConfigModal implements ActiveModalController {
             theme.success,
           );
           this.options.onHarnessModelChanged?.(service, state);
+          return true;
         } catch (err) {
           this.setLeftFeedback(
             err instanceof Error ? err.message : String(err),
             theme.error,
           );
         }
-        return;
+        return false;
       }
     }
   }

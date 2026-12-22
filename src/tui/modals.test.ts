@@ -583,10 +583,13 @@ describe("ModelConfigModal split-panel interactive flow", () => {
 
     const setup = await createTestRenderer({ width: 132, height: 36 });
     const harnessChanges: string[] = [];
+    let closedCount = 0;
 
     const modal = new ModelConfigModal(setup.renderer, {
       service,
-      onClose: () => {},
+      onClose: () => {
+        closedCount += 1;
+      },
       onHarnessModelChanged: (svc) => {
         harnessChanges.push(svc.provider.name);
       },
@@ -629,6 +632,23 @@ describe("ModelConfigModal split-panel interactive flow", () => {
       });
       expect(service.getState().activeService.provider.contextWindow).toBe(
         65536,
+      );
+      expect(closedCount).toBe(0);
+
+      // Double-clicking a model selects it once and closes the dialog
+      const vlmCoords = findCoords(
+        setup.captureCharFrame(),
+        "Qwen2.5-VL-7B-4bit",
+      );
+      expect(vlmCoords).not.toBeNull();
+      await setup.mockMouse.doubleClick(vlmCoords!.x, vlmCoords!.y);
+      await waitUntil(() => closedCount === 1, setup.renderOnce);
+      expect(harnessChanges).toEqual([
+        "omlx:Qwen3-8B-4bit",
+        "omlx:Qwen2.5-VL-7B-4bit",
+      ]);
+      expect(service.getState().config.harnessModel.model).toBe(
+        "Qwen2.5-VL-7B-4bit",
       );
     } finally {
       setup.renderer.keyInput.off("keypress", keyListener);

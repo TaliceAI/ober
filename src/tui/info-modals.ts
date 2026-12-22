@@ -299,6 +299,10 @@ export class HelpModal implements ActiveModalController {
         "← / → / Enter",
         "Expand/collapse tree groups or activate a harness model",
       ],
+      [
+        "Click / Double-click",
+        "Select a harness model / select it and close the dialog",
+      ],
       ["k (left panel)", "Open or edit the Vercel AI Gateway API key input"],
       [
         "r (left panel)",

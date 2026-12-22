@@ -1,3 +1,4 @@
+import { sep } from "node:path";
 import type {
   GuardrailDecision,
   Guardrails,
@@ -10,6 +11,7 @@ import {
   type PlanWorkflowController,
   type PlanWriteInspection,
 } from "../plan/index.ts";
+import { OBER_DATA_DIR } from "../session-store.ts";
 import { isWorkbenchToolName, type ToolRegistry } from "../tools.ts";
 import type { ToolCall } from "../types.ts";
 import { errorMessage } from "../util.ts";
@@ -79,6 +81,30 @@ export function registerProjectRules(
           }),
         );
         if (!decision.allowed) return decision;
+      }
+      return ALLOWED;
+    },
+  });
+
+  guardrails.addToolRule({
+    name: "session-data-boundary",
+    check: async (call) => {
+      for (const pathArg of tools.get(call.name)?.writePathArgs ?? []) {
+        const targetPath = call.args[pathArg];
+        if (typeof targetPath !== "string" || !targetPath) continue;
+        const [dataDir, resolvedTarget] = await Promise.all([
+          assertPathWithinProject(projectDir, OBER_DATA_DIR),
+          assertPathWithinProject(projectDir, targetPath, { allowRoot: true }),
+        ]);
+        // File systems can ignore case, so `.OBER` may be the same folder.
+        const root = dataDir.toLowerCase();
+        const target = resolvedTarget.toLowerCase();
+        if (target === root || target.startsWith(`${root}${sep}`)) {
+          return {
+            allowed: false,
+            reason: `"${OBER_DATA_DIR}" holds OBER's session data and cannot be written by tools.`,
+          };
+        }
       }
       return ALLOWED;
     },

@@ -6,6 +6,6 @@ export * from "./llm-debug-logger.ts";
 export * from "./tools.ts";
 export * from "./tools/index.ts";
 export * from "./workbench.ts";
-export * from "./memory.ts";
 export * from "./context/index.ts";
 export * from "./loop.ts";
+export * from "./session-store.ts";

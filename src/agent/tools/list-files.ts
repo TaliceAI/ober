@@ -2,6 +2,8 @@ import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentTool } from "../tools.ts";
 
+const IGNORED_NAMES = new Set(["node_modules", ".git", ".ober"]);
+
 export interface ListFilesArgs extends Record<string, unknown> {
   path?: string;
   recursive?: boolean;
@@ -48,7 +50,7 @@ export const listFilesTool: AgentTool<ListFilesArgs> = {
       const items = await readdir(dir, { withFileTypes: true });
       for (const item of items) {
         if (entries.length >= maxEntries) break;
-        if (item.name === "node_modules" || item.name === ".git") continue;
+        if (IGNORED_NAMES.has(item.name)) continue;
         const relPath = prefix ? join(prefix, item.name) : item.name;
         const type = item.isDirectory()
           ? "directory"

@@ -275,7 +275,7 @@ export class HelpModal implements ActiveModalController {
         "Drag / double-click",
         "Select text anywhere to copy it to the clipboard automatically",
       ],
-      ["Ctrl+C", "Quit OBER and flush the session log"],
+      ["Ctrl+C twice", "Quit OBER and flush the session log (Esc cancels)"],
     ]);
 
     addSection("Plugins Modal", [

@@ -28,6 +28,7 @@ import { ModelConfigModal } from "./model-modal.ts";
 import { PlanPanel } from "./plan-panel.ts";
 import { PluginsModal } from "./plugins-modal.ts";
 import { ProjectFilesPanel } from "./project-files-panel.ts";
+import { QuitModal, isQuitKey } from "./quit-modal.ts";
 import {
   createQuestionWidget,
   type QuestionWidget,
@@ -96,6 +97,8 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   let activeQuestion: QuestionWidget | null = null;
   let activeModal: ActiveModalController | null = null;
   let activeModalKind: HeaderMenuAction | null = null;
+  let quitModal: QuitModal | null = null;
+  let restoreFocusAfterQuitModal: (() => void) | null = null;
   let planPanel: PlanPanel | null = null;
   let projectFilesPanel: ProjectFilesPanel | null = null;
   let feedController: WorkspaceFeedController | null = null;
@@ -115,14 +118,15 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     widget.destroy();
     if (!isDestroyed) {
       mainArea.add(inputWrapper);
-      if (!activeModal) {
+      if (!activeModal && !quitModal) {
         focusChatInput();
       }
     }
   };
 
   const renderer: CliRenderer = await createCliRenderer({
-    exitOnCtrlC: true,
+    // Ctrl+C asks for confirmation first; see handleGlobalKeypress.
+    exitOnCtrlC: false,
     targetFps: 60,
     backgroundColor: theme.bg,
     selectionBg: theme.selectionBg,
@@ -138,6 +142,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       selectionClipboard?.dispose();
       selectionClipboard = null;
       renderer.keyInput.off("keypress", handleGlobalKeypress);
+      closeQuitModal(false);
       closeModal(false);
       clearActiveQuestion();
       feedController?.destroy();
@@ -506,8 +511,60 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     modal.focus();
   }
 
+  function closeQuitModal(restoreFocus = true): void {
+    if (!quitModal) return;
+    const modal = quitModal;
+    const restore = restoreFocusAfterQuitModal;
+    quitModal = null;
+    restoreFocusAfterQuitModal = null;
+    if (!isDestroyed && !renderer.root.isDestroyed) {
+      renderer.root.remove(modal.element);
+    }
+    modal.destroy();
+    if (restoreFocus && !isDestroyed) {
+      restore?.();
+    }
+  }
+
+  /** Opens above any active modal or question, which stay in place. */
+  function openQuitModal(): void {
+    if (isDestroyed || quitModal) return;
+    const focused = renderer.currentFocusedRenderable;
+    const question = activeQuestion;
+    restoreFocusAfterQuitModal = () => {
+      if (question === activeQuestion) {
+        if (focused && !focused.isDestroyed) focused.focus();
+      } else if (activeModal) {
+        activeModal.focus();
+      } else if (activeQuestion) {
+        // The agent asked a question while the dialog was open.
+        activeQuestion.focus();
+      } else {
+        focusChatInput();
+      }
+    };
+    focused?.blur();
+    quitModal = new QuitModal(renderer, {
+      onQuit: () => renderer.destroy(),
+      onClose: () => closeQuitModal(),
+    });
+    renderer.root.add(quitModal.element);
+  }
+
   function handleGlobalKeypress(key: KeyEvent): void {
     if (isDestroyed) return;
+
+    if (quitModal) {
+      quitModal.handleKey(key);
+      return;
+    }
+
+    if (isQuitKey(key)) {
+      key.preventDefault();
+      key.stopPropagation();
+      openQuitModal();
+      return;
+    }
 
     if (activeModal) {
       activeModal.handleKey(key);
@@ -612,7 +669,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     activeQuestion = widget;
     mainArea.remove(inputWrapper);
     mainArea.add(widget.element);
-    if (!activeModal) {
+    if (!activeModal && !quitModal) {
       widget.focus();
     }
 

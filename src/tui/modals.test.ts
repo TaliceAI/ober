@@ -1,4 +1,4 @@
-import { TextAttributes } from "@opentui/core";
+import { KeyEvent, TextAttributes } from "@opentui/core";
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ import { OberHeader, type HeaderMenuAction } from "./header.ts";
 import { AboutModal, HelpModal } from "./info-modals.ts";
 import { ModelConfigModal } from "./model-modal.ts";
 import { PluginsModal } from "./plugins-modal.ts";
+import { QuitModal } from "./quit-modal.ts";
 
 const tempDirs: string[] = [];
 
@@ -125,6 +126,56 @@ describe("OberHeader menu and layout", () => {
 
       expect(clicked).toEqual(["model", "plugins", "about", "help"]);
     } finally {
+      await setup.dispose();
+    }
+  });
+});
+
+describe("QuitModal", () => {
+  it("quits only on a fresh Ctrl+C, closes on Esc, and swallows other keys", async () => {
+    const setup = await createTestRenderer({ width: 80, height: 20 });
+    const calls: string[] = [];
+    const quit = new QuitModal(setup.renderer, {
+      onQuit: () => calls.push("quit"),
+      onClose: () => calls.push("close"),
+    });
+    const press = (overrides: Partial<KeyEvent>) => {
+      const key = new KeyEvent({
+        name: "c",
+        ctrl: false,
+        meta: false,
+        shift: false,
+        option: false,
+        sequence: "",
+        number: false,
+        raw: "",
+        eventType: "press",
+        source: "raw",
+        ...overrides,
+      });
+      quit.handleKey(key);
+      expect(key.defaultPrevented).toBe(true);
+    };
+
+    try {
+      setup.renderer.root.add(quit.element);
+      await setup.renderOnce();
+      expect(setup.captureCharFrame()).toContain(
+        "Press Ctrl+C again to quit the app.",
+      );
+
+      press({});
+      press({ ctrl: true, shift: true });
+      press({ ctrl: true, repeated: true });
+      expect(calls).toEqual([]);
+
+      press({ name: "escape" });
+      expect(calls).toEqual(["close"]);
+
+      press({ ctrl: true });
+      expect(calls).toEqual(["close", "quit"]);
+    } finally {
+      quit.destroy();
       await setup.dispose();
     }
   });

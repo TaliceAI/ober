@@ -17,7 +17,7 @@ export interface ModalDialogOptions {
   height?: number | `${number}%`;
   minWidth?: number;
   minHeight?: number;
-  maxWidth?: number;
+  maxWidth?: number | `${number}%`;
   maxHeight?: number;
   bottomHint?: string;
   onClose: () => void;

@@ -1,11 +1,13 @@
 import {
-  BoxRenderable,
-  TextRenderable,
+  ASCIIFontRenderable,
   bold,
+  BoxRenderable,
   dim,
   fg,
-  t,
   type RenderContext,
+  t,
+  TextRenderable,
+  underline,
 } from "@opentui/core";
 import { theme } from "./theme.ts";
 
@@ -22,14 +24,13 @@ export interface OberHeaderOptions {
 interface MenuItemSpec {
   action: HeaderMenuAction;
   label: string;
-  shortcut: string;
 }
 
 const MENU_ITEMS: MenuItemSpec[] = [
-  { action: "model", label: "Model", shortcut: "m" },
-  { action: "plugins", label: "Plugins", shortcut: "p" },
-  { action: "about", label: "About", shortcut: "a" },
-  { action: "help", label: "Help", shortcut: "h" },
+  { action: "model", label: "Model" },
+  { action: "plugins", label: "Plugins" },
+  { action: "about", label: "About" },
+  { action: "help", label: "Help" },
 ];
 
 export class OberHeader {
@@ -81,26 +82,42 @@ export class OberHeader {
 
     const logoBlock = new BoxRenderable(ctx, {
       id: "logo-block",
-      flexDirection: "column",
+      flexDirection: "row",
+      gap: 2,
       flexGrow: 1,
       flexShrink: 1,
       minWidth: 0,
     });
 
     logoBlock.add(
+      new ASCIIFontRenderable(ctx, {
+        id: "logo-art",
+        text: "OBER",
+        font: "tiny",
+        color: theme.accent,
+        backgroundColor: theme.surface,
+        selectable: false,
+        flexShrink: 0,
+      }),
+    );
+    logoBlock.add(
       new TextRenderable(ctx, {
         id: "logo-title",
-        width: "100%",
+        height: 2,
+        flexGrow: 1,
+        flexShrink: 1,
+        minWidth: 0,
         wrapMode: "none",
         truncate: true,
         selectable: false,
-        content: t`${bold(fg(theme.accent)("◆ TALICE OBER"))} ${dim(version)} ${fg(theme.textDim)("·")} ${fg(theme.textMuted)("Autonomous Media Generation Harness")}`,
+        content: t`${bold(fg(theme.accent)("by Talice AI"))} ${dim(version)}\n${fg(theme.textMuted)("Media Generation Harness")}`,
       }),
     );
 
     const menuRow = new BoxRenderable(ctx, {
       id: "header-menu-row",
       flexDirection: "row",
+      flexShrink: 0,
       alignItems: "center",
       gap: 2,
     });
@@ -151,8 +168,6 @@ export class OberHeader {
       this.renderMenuButton(spec.action);
     }
 
-    logoBlock.add(menuRow);
-
     this.sessionInfoText = new TextRenderable(ctx, {
       id: "session-info",
       height: 2,
@@ -164,8 +179,13 @@ export class OberHeader {
 
     const projectDirText = new TextRenderable(ctx, {
       id: "project-dir",
-      width: "100%",
-      content: t`${bold(fg(theme.accentSecondary)("Project:"))} ${fg(theme.textMuted)(options.projectDir)}`,
+      height: 1,
+      flexGrow: 1,
+      flexShrink: 1,
+      minWidth: 0,
+      content: t`${bold(fg(theme.accentSecondary)("Project:"))} ${fg(
+        theme.textMuted,
+      )(options.projectDir)}`,
       wrapMode: "none",
       truncate: true,
     });
@@ -173,7 +193,16 @@ export class OberHeader {
     headerTopRow.add(logoBlock);
     headerTopRow.add(this.sessionInfoText);
     this.element.add(headerTopRow);
-    this.element.add(projectDirText);
+
+    const headerBottomRow = new BoxRenderable(ctx, {
+      id: "header-bottom-row",
+      width: "100%",
+      flexDirection: "row",
+      gap: 2,
+    });
+    headerBottomRow.add(projectDirText);
+    headerBottomRow.add(menuRow);
+    this.element.add(headerBottomRow);
   }
 
   setStatus(label: string, color: string, subtitle?: string): void {
@@ -199,7 +228,11 @@ export class OberHeader {
 
   private renderStatus(): void {
     if (this.sessionInfoText.isDestroyed) return;
-    this.sessionInfoText.content = t`${fg(this.statusColor)(`● ${this.statusLabel}`)}  ${bold(fg(theme.text)(this.sessionId))}\n${fg(theme.textMuted)(this.modelLabel)}`;
+    this.sessionInfoText.content = t`${fg(this.statusColor)(
+      `● ${this.statusLabel}`,
+    )}  ${bold(fg(theme.text)(this.sessionId))}\n${fg(theme.textMuted)(
+      this.modelLabel,
+    )}`;
   }
 
   private renderMenuButton(action: HeaderMenuAction): void {
@@ -212,13 +245,12 @@ export class OberHeader {
       ? theme.selectionBg
       : theme.surface;
 
-    const labelText = isHighlighted
-      ? bold(fg(theme.text)(entry.spec.label))
-      : fg(theme.text)(entry.spec.label);
-    const keyText = isHighlighted
-      ? bold(fg(theme.accent)(`(${entry.spec.shortcut})`))
-      : fg(theme.accent)(`(${entry.spec.shortcut})`);
+    // Each label starts with its hotkey, so underline the first character.
+    const hotkey = underline(fg(theme.accent)(entry.spec.label.slice(0, 1)));
+    const rest = fg(theme.text)(entry.spec.label.slice(1));
 
-    entry.text.content = t`${labelText} ${keyText}`;
+    entry.text.content = isHighlighted
+      ? t`${bold(hotkey)}${bold(rest)}`
+      : t`${hotkey}${rest}`;
   }
 }

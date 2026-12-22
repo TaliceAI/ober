@@ -1,3 +1,4 @@
+import { TextAttributes } from "@opentui/core";
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -67,7 +68,7 @@ async function waitUntil(
 }
 
 describe("OberHeader menu and layout", () => {
-  it("moves tagline after OBER title and makes Model (m), Plugins (p), About (a), Help (h) clickable", async () => {
+  it("shows the menu in the bottom right corner beside the project dir and makes Model, Plugins, About, Help clickable", async () => {
     const setup = await createTestRenderer({ width: 120, height: 12 });
     const clicked: HeaderMenuAction[] = [];
     const header = new OberHeader(setup.renderer, {
@@ -84,20 +85,34 @@ describe("OberHeader menu and layout", () => {
       const frame = setup.captureCharFrame();
       const lines = frame.split("\n");
 
-      const titleRow = lines.findIndex((line) => line.includes("TALICE OBER"));
+      const titleRow = lines.findIndex((line) =>
+        line.includes("█▀█ █▄▄ █▀▀ █▀█"),
+      );
       expect(titleRow).toBeGreaterThanOrEqual(0);
-      expect(lines[titleRow]!).toContain("Autonomous Media Generation Harness");
+      expect(lines[titleRow]!).toContain("by Talice AI");
+      expect(lines[titleRow + 1]!).toContain("█▄█ █▄█ ██▄ █▀▄");
+      expect(lines[titleRow + 1]!).toContain("Media Generation Harness");
 
-      const menuRow = lines.findIndex((line) => line.includes("Model (m)"));
-      expect(menuRow).toBe(titleRow + 1);
-      expect(lines[menuRow]!).toContain("Plugins (p)");
-      expect(lines[menuRow]!).toContain("About (a)");
-      expect(lines[menuRow]!).toContain("Help (h)");
+      const menuRow = lines.findIndex((line) => line.includes("Model"));
+      expect(lines[titleRow + 3]!).toContain("Project: /tmp/demo-video");
+      expect(menuRow).toBe(titleRow + 3);
+      expect(lines[menuRow]!.trimEnd()).toMatch(/Help  │$/);
+      expect(lines[menuRow]!).toContain("Plugins");
+      expect(lines[menuRow]!).toContain("About");
+      expect(lines[menuRow]!).toContain("Help");
 
-      const modelCoords = findCoords(frame, "Model (m)");
-      const pluginsCoords = findCoords(frame, "Plugins (p)");
-      const aboutCoords = findCoords(frame, "About (a)");
-      const helpCoords = findCoords(frame, "Help (h)");
+      const underlined = setup
+        .captureSpans()
+        .lines[menuRow]!.spans.filter(
+          (span) => span.attributes & TextAttributes.UNDERLINE,
+        )
+        .map((span) => span.text);
+      expect(underlined).toEqual(["M", "P", "A", "H"]);
+
+      const modelCoords = findCoords(frame, "Model");
+      const pluginsCoords = findCoords(frame, "Plugins");
+      const aboutCoords = findCoords(frame, "About");
+      const helpCoords = findCoords(frame, "Help");
       expect(modelCoords).not.toBeNull();
       expect(pluginsCoords).not.toBeNull();
       expect(aboutCoords).not.toBeNull();

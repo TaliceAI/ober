@@ -14,7 +14,7 @@ import { createCoreToolRegistry } from "./index.ts";
 const tempDirs: string[] = [];
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "talice-gaffer-ask-test-"));
+  const dir = await mkdtemp(join(tmpdir(), "talice-ober-ask-test-"));
   tempDirs.push(dir);
   return dir;
 }

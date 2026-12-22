@@ -17,7 +17,7 @@ import { theme } from "./theme.ts";
 
 export const PLAN_FILENAME = "PLAN.md";
 export const EMPTY_PLAN_MESSAGE =
-  "No plan created yet, talk to Gaffer about your idea and let it create for you or create your own PLAN.md file";
+  "No plan created yet, talk to OBER about your idea and let it create for you or create your own PLAN.md file";
 
 export type PlanLine =
   | { kind: "heading"; level: number; text: string }

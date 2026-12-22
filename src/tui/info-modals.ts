@@ -43,7 +43,7 @@ export class AboutModal implements ActiveModalController {
 
     this.modal = new ModalDialog(ctx, {
       id: "about-modal",
-      title: "About Talice Gaffer",
+      title: "About Talice OBER",
       subtitle: version,
       width: "66%",
       height: "74%",
@@ -96,13 +96,13 @@ export class AboutModal implements ActiveModalController {
 
     this.scrollBox.add(
       new TextRenderable(ctx, {
-        content: t`${bold(fg(theme.accent)("◆ TALICE GAFFER"))} ${dim(version)} — ${fg(theme.text)("Autonomous Media Generation Harness")}`,
+        content: t`${bold(fg(theme.accent)("◆ TALICE OBER"))} ${dim(version)} — ${fg(theme.text)("Autonomous Media Generation Harness")}`,
         wrapMode: "word",
       }),
     );
 
     addSection("Overview", [
-      "Talice Gaffer is a CLI-first AI agent harness built for Talice AI to autonomously plan, produce, and assemble media projects end to end.",
+      "Talice OBER is a CLI-first AI agent harness built for Talice AI to autonomously plan, produce, and assemble media projects end to end.",
       "Its primary focus is video production, combining local execution plugins and programmatic scripting with local and cloud generative AI models across video, image, audio, and text.",
     ]);
 
@@ -269,12 +269,13 @@ export class HelpModal implements ActiveModalController {
         "Leave prompt focus so single keys m / p / a / h work",
       ],
       ["i / Enter (blurred)", "Return focus to the Prompt Input box"],
-      ["Alt/Ctrl+Enter, Ctrl+S", "Submit your prompt to Talice Gaffer"],
+      ["Enter, Ctrl+S", "Submit your prompt to Talice OBER"],
+      ["Shift+Enter, Alt+Enter, Ctrl+J", "Insert a line break in the prompt"],
       [
         "Drag / double-click",
         "Select text anywhere to copy it to the clipboard automatically",
       ],
-      ["Ctrl+C", "Quit Gaffer and flush the session log"],
+      ["Ctrl+C", "Quit OBER and flush the session log"],
     ]);
 
     addSection("Plugins Modal", [
@@ -315,18 +316,18 @@ export class HelpModal implements ActiveModalController {
       ["Esc", "Cancel active key edit or close the modal dialog"],
     ]);
 
-    addSection("Working With Gaffer", [
+    addSection("Working With OBER", [
       [
         "1. Configure Models",
         "Pick your main LLM (Local Ollama, Local Ping, Local oMLX, or Vercel AI Gateway) and add media models for video, image, or audio.",
       ],
       [
         "2. Describe Project",
-        "Enter your video idea in Prompt Input; Gaffer creates PLAN.md and tracks tasks live in the Plan sidebar.",
+        "Enter your video idea in Prompt Input; OBER creates PLAN.md and tracks tasks live in the Plan sidebar.",
       ],
       [
         "3. Answer Prompts",
-        "When requirements are ambiguous, Gaffer uses ask_question to clarify choices before rendering.",
+        "When requirements are ambiguous, OBER uses ask_question to clarify choices before rendering.",
       ],
       [
         "4. Project Isolation",

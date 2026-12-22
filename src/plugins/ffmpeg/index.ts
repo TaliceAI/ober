@@ -1,4 +1,4 @@
-import type { GafferPlugin } from "../types.ts";
+import type { OberPlugin } from "../types.ts";
 import {
   FfmpegPluginBackend,
   type FfmpegPluginBackendOptions,
@@ -22,7 +22,7 @@ export {
 
 export function createFfmpegPlugin(
   options?: FfmpegPluginBackendOptions,
-): GafferPlugin {
+): OberPlugin {
   return {
     id: FFMPEG_PLUGIN_ID,
     name: "FFmpeg",
@@ -40,4 +40,4 @@ export function createFfmpegPlugin(
   };
 }
 
-export const ffmpegPlugin: GafferPlugin = createFfmpegPlugin();
+export const ffmpegPlugin: OberPlugin = createFfmpegPlugin();

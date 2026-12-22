@@ -1,5 +1,5 @@
 # 🐱 Cat Video Production Script
-**Studio:** Talice Gaffer  
+**Studio:** Talice OBER  
 **Format:** 1080p HD / 60fps  
 **Duration:** 30-60 seconds  
 

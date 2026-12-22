@@ -11,7 +11,7 @@ import { theme } from "./theme.ts";
 
 export type HeaderMenuAction = "model" | "plugins" | "about" | "help";
 
-export interface GafferHeaderOptions {
+export interface OberHeaderOptions {
   sessionId: string;
   modelLabel: string;
   projectDir: string;
@@ -32,7 +32,7 @@ const MENU_ITEMS: MenuItemSpec[] = [
   { action: "help", label: "Help", shortcut: "h" },
 ];
 
-export class GafferHeader {
+export class OberHeader {
   readonly element: BoxRenderable;
 
   private readonly sessionId: string;
@@ -51,7 +51,7 @@ export class GafferHeader {
   private statusColor: string = theme.warning;
   private activeMenu: HeaderMenuAction | null = null;
 
-  constructor(ctx: RenderContext, options: GafferHeaderOptions) {
+  constructor(ctx: RenderContext, options: OberHeaderOptions) {
     this.sessionId = options.sessionId;
     this.modelLabel = options.modelLabel;
     const version = options.version ?? "v0.1";
@@ -94,7 +94,7 @@ export class GafferHeader {
         wrapMode: "none",
         truncate: true,
         selectable: false,
-        content: t`${bold(fg(theme.accent)("◆ TALICE GAFFER"))} ${dim(version)} ${fg(theme.textDim)("·")} ${fg(theme.textMuted)("Autonomous Media Generation Harness")}`,
+        content: t`${bold(fg(theme.accent)("◆ TALICE OBER"))} ${dim(version)} ${fg(theme.textDim)("·")} ${fg(theme.textMuted)("Autonomous Media Generation Harness")}`,
       }),
     );
 

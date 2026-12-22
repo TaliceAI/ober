@@ -15,15 +15,13 @@ import {
   createSelectedToolRegistry,
   FFMPEG_PLUGIN_ID,
   PluginManager,
-  type GafferPlugin,
+  type OberPlugin,
   type PluginStreamEvent,
 } from "./index.ts";
 
 const tempDirs: string[] = [];
 
-async function createTempDir(
-  prefix = "talice-gaffer-plugin-",
-): Promise<string> {
+async function createTempDir(prefix = "talice-ober-plugin-"): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
@@ -40,7 +38,7 @@ function createMockStreamPlugin(hooks?: {
   onEnable?: () => void;
   onDisable?: () => void;
   defaultEnabled?: boolean;
-}): GafferPlugin {
+}): OberPlugin {
   return {
     id: "mock-local",
     name: "Mock Local Plugin",
@@ -437,7 +435,7 @@ describe("Plugin protocol, streaming, and lifecycle", () => {
 
 describe("FFmpeg built-in plugin", () => {
   it("is enabled by default, exposes FFmpeg tools, and persists enable/disable state in config.json", async () => {
-    const configDir = await createTempDir("talice-gaffer-plugin-cfg-");
+    const configDir = await createTempDir("talice-ober-plugin-cfg-");
 
     const manager = createDefaultPluginManager({ configDir, env: {} });
     await manager.initialize();
@@ -471,7 +469,7 @@ describe("FFmpeg built-in plugin", () => {
   });
 
   it("streams ffmpeg_render output and executes probe_media via the FFmpeg plugin backend", async () => {
-    const projectDir = await createTempDir("talice-gaffer-ffmpeg-run-");
+    const projectDir = await createTempDir("talice-ober-ffmpeg-run-");
     const plugin = createFfmpegPlugin();
     const health = await plugin.backend.checkHealth!();
     if (!health.available) {

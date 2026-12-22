@@ -11,7 +11,7 @@ import type { ModelProvider, ModelResponse } from "./types.ts";
 const tempDirs: string[] = [];
 
 async function createTempDir(
-  prefix = "talice-gaffer-llm-debug-",
+  prefix = "talice-ober-llm-debug-",
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
   tempDirs.push(dir);

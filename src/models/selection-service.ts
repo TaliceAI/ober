@@ -11,8 +11,8 @@ import {
 import type {
   ConfiguredMediaModel,
   CredentialSource,
-  GafferAuth,
-  GafferConfig,
+  OberAuth,
+  OberConfig,
   HarnessModelConfig,
   InitializeConfigResult,
 } from "../config/types.ts";
@@ -52,7 +52,7 @@ import {
 } from "./vercel.ts";
 
 export interface ModelSelectionState {
-  config: GafferConfig;
+  config: OberConfig;
   configDir: string;
   configPath: string;
   authPath: string;
@@ -91,8 +91,8 @@ export class ModelSelectionService {
   private readonly fetchVercelModelsFn: typeof fetchVercelModels;
   private readonly verifyVercelApiKeyFn: typeof verifyVercelApiKey;
 
-  private config: GafferConfig;
-  private auth: GafferAuth = {};
+  private config: OberConfig;
+  private auth: OberAuth = {};
   private activeService!: ManagedModelService;
   private cachedCatalog: VercelCatalogModel[] = [];
   private cachedPingModels: PingModelInfo[] = [];

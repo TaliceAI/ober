@@ -15,7 +15,7 @@ if (import.meta.main) {
   const projectDir = resolveProjectDir();
 
   startTui({ projectDir }).catch((error) => {
-    console.error("Failed to start Talice Gaffer TUI:", error);
+    console.error("Failed to start Talice OBER TUI:", error);
     process.exit(1);
   });
 }

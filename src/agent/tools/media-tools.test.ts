@@ -18,7 +18,7 @@ const originalFetch = globalThis.fetch;
 const tempDirs: string[] = [];
 
 async function createTempDir(
-  prefix = "talice-gaffer-media-tools-",
+  prefix = "talice-ober-media-tools-",
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
   tempDirs.push(dir);
@@ -544,8 +544,8 @@ describe("generate_media tool", () => {
   });
 
   it("blocks unconfigured models, missing API keys, and writes outside projectDir", async () => {
-    const projectDir = await createTempDir("talice-gaffer-proj-");
-    const outsideDir = await createTempDir("talice-gaffer-outside-");
+    const projectDir = await createTempDir("talice-ober-proj-");
+    const outsideDir = await createTempDir("talice-ober-outside-");
     const registry = createCoreToolRegistry();
 
     const unconfiguredModelRes = await registry.execute(

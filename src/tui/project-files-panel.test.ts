@@ -7,6 +7,7 @@ import { createTestRenderer } from "@opentui/core/testing";
 import { PLAN_FILENAME, PlanPanel } from "./plan-panel.ts";
 import {
   EMPTY_PROJECT_FILES_MESSAGE,
+  OPEN_FOLDER_LABEL,
   ProjectFilesPanel,
   formatFileSize,
   scanProjectFiles,
@@ -15,7 +16,7 @@ import {
 const tempDirs: string[] = [];
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "talice-gaffer-files-panel-"));
+  const dir = await mkdtemp(join(tmpdir(), "talice-ober-files-panel-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -208,6 +209,46 @@ describe("ProjectFilesPanel click-to-open", () => {
       });
       expect(panel.selectedPath).toBe("output");
       expect(setup.captureCharFrame()).toContain("Opened output/");
+    } finally {
+      panel.destroy();
+      await setup.dispose();
+    }
+  });
+
+  it("shows an [open] link after the header that opens the project folder", async () => {
+    const projectDir = await createTempDir();
+    await writeFile(join(projectDir, "a.txt"), "hi");
+
+    const opened: Array<{ path: string; isDirectory: boolean }> = [];
+    const setup = await createTestRenderer({ width: 50, height: 10 });
+    const panel = new ProjectFilesPanel(setup.renderer, {
+      projectDir,
+      pollIntervalMs: 0,
+      debounceMs: 10,
+      openPath: async (path, isDirectory) => {
+        opened.push({ path, isDirectory });
+        return { action: "opened" };
+      },
+    });
+
+    try {
+      setup.renderer.root.add(panel.element);
+      for (let i = 0; i < 50; i++) {
+        await panel.refresh();
+        await setup.renderOnce();
+        if (setup.captureCharFrame().includes("a.txt")) break;
+        await Bun.sleep(10);
+      }
+
+      const header = setup.captureCharFrame().split("\n")[0]!;
+      expect(header).toContain(`Project Files (1) ${OPEN_FOLDER_LABEL}`);
+
+      await setup.mockMouse.click(header.indexOf(OPEN_FOLDER_LABEL) + 1, 0);
+      await Bun.sleep(0);
+      await setup.renderOnce();
+
+      expect(opened).toEqual([{ path: projectDir, isDirectory: true }]);
+      expect(setup.captureCharFrame()).toContain("Opened project folder");
     } finally {
       panel.destroy();
       await setup.dispose();

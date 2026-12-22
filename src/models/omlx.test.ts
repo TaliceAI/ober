@@ -323,7 +323,7 @@ describe("oMLX provider", () => {
   });
 
   it("selection service activates oMLX as a local harness model with discovered context window and auth.json key", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "talice-gaffer-omlx-test-"));
+    const dir = await mkdtemp(join(tmpdir(), "talice-ober-omlx-test-"));
     tempDirs.push(dir);
     const captured: { auth: string | null } = { auth: null };
     mockFetch(async (_url, init) => {

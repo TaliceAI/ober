@@ -14,7 +14,7 @@ import {
 const tempDirs: string[] = [];
 
 async function createTempHome(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "talice-gaffer-config-test-"));
+  const dir = await mkdtemp(join(tmpdir(), "talice-ober-config-test-"));
   tempDirs.push(dir);
   return dir;
 }

@@ -29,7 +29,7 @@ export interface PluginConfigEntry {
   disabledTools?: string[];
 }
 
-export interface GafferConfig {
+export interface OberConfig {
   version: 1;
   harnessModel: HarnessModelConfig;
   providers: {
@@ -50,7 +50,7 @@ export interface GafferConfig {
   plugins: Record<string, PluginConfigEntry>;
 }
 
-export interface GafferAuth {
+export interface OberAuth {
   vercel?: {
     apiKey?: string;
   };
@@ -67,8 +67,8 @@ export interface ResolvedApiKey {
 }
 
 export interface InitializeConfigResult {
-  config: GafferConfig;
-  auth: GafferAuth;
+  config: OberConfig;
+  auth: OberAuth;
   configDir: string;
   configPath: string;
   authPath: string;

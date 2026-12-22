@@ -13,7 +13,7 @@ import {
 const tempDirs: string[] = [];
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "talice-gaffer-plan-test-"));
+  const dir = await mkdtemp(join(tmpdir(), "talice-ober-plan-test-"));
   tempDirs.push(dir);
   return dir;
 }

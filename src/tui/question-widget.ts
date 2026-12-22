@@ -19,7 +19,7 @@ import type {
 } from "../agent/types.ts";
 import { theme } from "./theme.ts";
 
-const CUSTOM_OPTION_SENTINEL = "__gaffer_custom_answer__";
+const CUSTOM_OPTION_SENTINEL = "__ober_custom_answer__";
 
 export interface QuestionWidget {
   readonly element: BoxRenderable;

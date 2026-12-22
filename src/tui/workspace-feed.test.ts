@@ -20,7 +20,7 @@ async function createFeedHarness() {
   const controller = new WorkspaceFeedController({
     renderer: setup.renderer,
     feedBox,
-    getAssistantLabel: () => "Gaffer (Qwen3.5-9B-MLX-4bit)",
+    getAssistantLabel: () => "OBER (Qwen3.5-9B-MLX-4bit)",
     getTool: () => undefined,
     setStatus: (label) => statuses.push(label),
     loadingIntervalMs: 0,
@@ -35,7 +35,7 @@ async function createFeedHarness() {
 }
 
 describe("WorkspaceFeedController ephemeral activity and empty-call suppression", () => {
-  it("shows live ephemeral activity for thinking, tool preparation, and unloaded-tool retries without leaving empty Gaffer headers", async () => {
+  it("shows live ephemeral activity for thinking, tool preparation, and unloaded-tool retries without leaving empty OBER headers", async () => {
     const { setup, controller, statuses, renderFrame } =
       await createFeedHarness();
 
@@ -131,8 +131,8 @@ describe("WorkspaceFeedController ephemeral activity and empty-call suppression"
       expect(frame).not.toContain("Loading tool list_files");
       expect(frame).not.toContain("Preparing list_files");
       expect(frame).toContain("Tool · search");
-      // ZERO empty `Gaffer (Qwen3.5-9B-MLX-4bit)` headers remain in the transcript
-      expect(frame).not.toContain("Gaffer (Qwen3.5-9B-MLX-4bit)");
+      // ZERO empty `OBER (Qwen3.5-9B-MLX-4bit)` headers remain in the transcript
+      expect(frame).not.toContain("OBER (Qwen3.5-9B-MLX-4bit)");
 
       // Step 3: final answer with leading "\n\n" renders cleanly once
       controller.handleAgentEvent({ type: "turn:start", step: 3 });
@@ -154,8 +154,7 @@ describe("WorkspaceFeedController ephemeral activity and empty-call suppression"
       frame = await renderFrame();
       expect(controller.hasActiveLoading).toBe(false);
       expect(frame).toContain("All caught up!");
-      const headerMatches =
-        frame.match(/Gaffer \(Qwen3\.5-9B-MLX-4bit\)/g) ?? [];
+      const headerMatches = frame.match(/OBER \(Qwen3\.5-9B-MLX-4bit\)/g) ?? [];
       expect(headerMatches).toHaveLength(1);
       expect(statuses.at(-1)).toBe("READY");
     } finally {
@@ -164,7 +163,7 @@ describe("WorkspaceFeedController ephemeral activity and empty-call suppression"
     }
   });
 
-  it("shows compact ephemeral tool preparation below streamed prose without duplicating the Gaffer header", async () => {
+  it("shows compact ephemeral tool preparation below streamed prose without duplicating the OBER header", async () => {
     const { setup, controller, renderFrame } = await createFeedHarness();
 
     try {
@@ -184,9 +183,9 @@ describe("WorkspaceFeedController ephemeral activity and empty-call suppression"
       let frame = await renderFrame();
       expect(frame).toContain("Checking configured models now.");
       expect(frame).toContain("Preparing get_configured_models");
-      // Only one Gaffer header: the compact ephemeral spinner does not repeat it
+      // Only one OBER header: the compact ephemeral spinner does not repeat it
       const headersDuringPrep =
-        frame.match(/Gaffer \(Qwen3\.5-9B-MLX-4bit\)/g) ?? [];
+        frame.match(/OBER \(Qwen3\.5-9B-MLX-4bit\)/g) ?? [];
       expect(headersDuringPrep).toHaveLength(1);
 
       // Finalized prose trims trailing newlines; tool:start clears compact spinner

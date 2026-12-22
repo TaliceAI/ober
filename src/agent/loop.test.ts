@@ -15,7 +15,7 @@ import type {
 
 const tempDirs: string[] = [];
 
-async function createTempDir(prefix = "talice-gaffer-test-"): Promise<string> {
+async function createTempDir(prefix = "talice-ober-test-"): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
@@ -114,8 +114,8 @@ describe("core tool registry", () => {
 
   it("forbids writing files outside projectDir (traversal, absolute, prefix collision, symlinks)", async () => {
     const registry = createCoreToolRegistry();
-    const projectDir = await createTempDir("talice-gaffer-proj-");
-    const outsideDir = await createTempDir("talice-gaffer-outside-");
+    const projectDir = await createTempDir("talice-ober-proj-");
+    const outsideDir = await createTempDir("talice-ober-outside-");
     const siblingPrefixDir = `${projectDir}-sibling`;
     tempDirs.push(siblingPrefixDir);
     const ctx = { sessionId: "ses_test", projectDir };
@@ -196,7 +196,7 @@ describe("core tool registry", () => {
       {
         id: "tc_4",
         name: "run_command",
-        args: { command: "echo hello-gaffer" },
+        args: { command: "echo hello-ober" },
       },
       { sessionId: "ses_test" },
     );
@@ -204,7 +204,7 @@ describe("core tool registry", () => {
     expect(res.ok).toBe(true);
     const output = res.output as { exitCode: number; stdout: string };
     expect(output.exitCode).toBe(0);
-    expect(output.stdout.trim()).toBe("hello-gaffer");
+    expect(output.stdout.trim()).toBe("hello-ober");
   });
 
   it("streams stdout and stderr incrementally while run_command is executing", async () => {
@@ -368,8 +368,8 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("blocks writes outside projectDir via AgentLoop guardrail", async () => {
-    const projectDir = await createTempDir("talice-gaffer-loop-proj-");
-    const outsideDir = await createTempDir("talice-gaffer-loop-outside-");
+    const projectDir = await createTempDir("talice-ober-loop-proj-");
+    const outsideDir = await createTempDir("talice-ober-loop-outside-");
     const outsideTarget = join(outsideDir, "blocked.txt");
     const events: AgentEvent[] = [];
     let callCount = 0;
@@ -425,7 +425,7 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("emits tool:output events between tool:start and tool:end during local command execution", async () => {
-    const projectDir = await createTempDir("talice-gaffer-stream-proj-");
+    const projectDir = await createTempDir("talice-ober-stream-proj-");
     const events: AgentEvent[] = [];
     let callCount = 0;
 
@@ -505,7 +505,7 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("throws an error instead of silently completing when the model hits token/context limit", async () => {
-    const projectDir = await createTempDir("talice-gaffer-trunc-proj-");
+    const projectDir = await createTempDir("talice-ober-trunc-proj-");
     const events: AgentEvent[] = [];
     let callCount = 0;
 
@@ -552,7 +552,7 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("throws an error when the model stream ends prematurely with done=false and no tool calls", async () => {
-    const projectDir = await createTempDir("talice-gaffer-incomp-proj-");
+    const projectDir = await createTempDir("talice-ober-incomp-proj-");
     const events: AgentEvent[] = [];
 
     const provider: ModelProvider = {
@@ -582,7 +582,7 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("truncates oversized tool outputs at serialization time and persists the bounded result in memory", async () => {
-    const projectDir = await createTempDir("talice-gaffer-cap-proj-");
+    const projectDir = await createTempDir("talice-ober-cap-proj-");
     const seenToolMessages: string[] = [];
     let callCount = 0;
 
@@ -641,7 +641,7 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("retains ask_question answers across later steps and annotates duplicate read-only calls", async () => {
-    const projectDir = await createTempDir("talice-gaffer-retain-q-");
+    const projectDir = await createTempDir("talice-ober-retain-q-");
     let step = 0;
     let step3Messages: AgentMessage[] = [];
     let duplicateToolContent = "";
@@ -730,7 +730,7 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("proactively compacts context before exceeding provider contextWindow across multi-step tool loops", async () => {
-    const projectDir = await createTempDir("talice-gaffer-compact-proj-");
+    const projectDir = await createTempDir("talice-ober-compact-proj-");
     const events: AgentEvent[] = [];
     const observedRequestTokens: number[] = [];
     let callCount = 0;
@@ -807,7 +807,7 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("compacts and retries automatically when a step truncates with doneReason=length", async () => {
-    const projectDir = await createTempDir("talice-gaffer-retry-len-proj-");
+    const projectDir = await createTempDir("talice-ober-retry-len-proj-");
     const events: AgentEvent[] = [];
     let callCount = 0;
     let sawCompactedRetry = false;
@@ -891,7 +891,7 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("compacts and retries when the provider throws a context-overflow error", async () => {
-    const projectDir = await createTempDir("talice-gaffer-overflow-err-proj-");
+    const projectDir = await createTempDir("talice-ober-overflow-err-proj-");
     const events: AgentEvent[] = [];
     let callCount = 0;
 
@@ -946,7 +946,7 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 
   it("derives contextWindow and reserveOutputTokens solely from provider", async () => {
-    const projectDir = await createTempDir("talice-gaffer-sot-proj-");
+    const projectDir = await createTempDir("talice-ober-sot-proj-");
     const provider: ModelProvider = {
       name: "custom-provider",
       contextWindow: 12_000,
@@ -1026,7 +1026,7 @@ describe("Streaming whitespace suppression and ephemeral activity events", () =>
   });
 
   it("suppresses leading/whitespace-only deltas, trims stored messages, and emits ephemeral activity events", async () => {
-    const projectDir = await createTempDir("talice-gaffer-activity-");
+    const projectDir = await createTempDir("talice-ober-activity-");
     let callCount = 0;
 
     const provider: ModelProvider = {
@@ -1171,7 +1171,7 @@ describe("Streaming whitespace suppression and ephemeral activity events", () =>
   });
 
   it("emits a retrying activity event during transient empty-stop recovery", async () => {
-    const projectDir = await createTempDir("talice-gaffer-retry-activity-");
+    const projectDir = await createTempDir("talice-ober-retry-activity-");
     let calls = 0;
     const provider: ModelProvider = {
       name: "mock-provider",

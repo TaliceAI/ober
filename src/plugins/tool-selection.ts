@@ -7,7 +7,7 @@ import {
 import { coreTools } from "../agent/tools/index.ts";
 import type { PluginManager } from "./manager.ts";
 import type {
-  GafferPlugin,
+  OberPlugin,
   PluginState,
   PluginStreamEvent,
   PluginToolDefinition,
@@ -29,7 +29,7 @@ function formatProgressChunk(
  * an AgentTool executable by ToolRegistry / AgentLoop.
  */
 export function adaptPluginTool(
-  plugin: GafferPlugin,
+  plugin: OberPlugin,
   definition: PluginToolDefinition,
 ): AgentTool {
   const annotations = definition.annotations;

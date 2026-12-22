@@ -18,7 +18,7 @@ export type FeedMessageRole =
 
 export interface ShowLoadingOptions {
   detail?: string;
-  /** Omit the `Gaffer (...)` header row (e.g. when already below streamed prose). */
+  /** Omit the `OBER (...)` header row (e.g. when already below streamed prose). */
   compact?: boolean;
   /** Preserve this loading indicator across the very next `turn:start` event. */
   sticky?: boolean;

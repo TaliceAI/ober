@@ -1,8 +1,14 @@
 # Changelog
 
-All notable changes to Talice Gaffer are recorded here, newest first. Add an entry for every major feature and every bug fix (see `AGENTS.md`).
+All notable changes to Talice OBER are recorded here, newest first. Add an entry for every major feature and every bug fix (see `AGENTS.md`).
 
 Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Removed**. Link a postmortem when there is one.
+
+## 2026-12-22
+
+### Changed
+
+- **Renamed Gaffer to OBER**: product name, TUI header/labels, system prompt, package name (`talice-ober`) and `Gaffer*` types (`OberConfig`, `OberAuth`, `OberPlugin`, `OberHeader`).
 
 ## 2026-12-17
 
@@ -12,7 +18,7 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Fixed
 
-- **Empty `Gaffer (...)` blocks on whitespace-only streaming responses**: suppressed leading/whitespace-only streaming tokens (such as `\n\n` emitted after `</think>` by thinking models like `Qwen3.5-9B-MLX-4bit` on oMLX), trimmed stored assistant text in `ModelInvoker`, and extracted `WorkspaceFeedController` so tool-call and unloaded-tool steps no longer leave blank assistant headers in the TUI.
+- **Empty `OBER (...)` blocks on whitespace-only streaming responses**: suppressed leading/whitespace-only streaming tokens (such as `\n\n` emitted after `</think>` by thinking models like `Qwen3.5-9B-MLX-4bit` on oMLX), trimmed stored assistant text in `ModelInvoker`, and extracted `WorkspaceFeedController` so tool-call and unloaded-tool steps no longer leave blank assistant headers in the TUI.
 
 ## 2026-12-16
 
@@ -22,7 +28,7 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 - **Tool Workbench architecture (`src/agent/workbench.ts`)**: replaced eager tool-schema injection with an on-demand workbench providing two tools — `search` (always available, the sole tool provided by default) and `dispose` (provided once tools are loaded) — with available core and plugin tool names listed as separated comma-separated strings at the end of the system prompt. Searched tools (plus plugin guidance) load dynamically for the next request, and `dispose` unloads tools when finished.
 - **LLM context debug logger (`LlmDebugLogger`)**: dedicated JSONL debug logger (`ses_[hash].llm-debug.jsonl`) that records only LLM calls alongside the active user prompt, full `systemPrompt`, full `tools` schemas, full `messages` array, `ContextManager` budget/compaction stats, and provider responses/errors for inspecting context management behavior.
 - **Local plugin system (`src/plugins/`)**: introduced an MCP-inspired local plugin protocol (agent-discoverable description and instructions, tool schema catalog, local execution backend without REST/networking, real-time `AsyncIterable` streaming, health checks, and `onEnable`/`onDisable` lifecycle hooks) with tool selection colocated in `src/plugins/tool-selection.ts` and persisted enable/disable/per-tool config in `~/.talice/config.json`.
-- **FFmpeg plugin (`src/plugins/ffmpeg/`)**: extracted `ffmpeg_render`, `ffmpeg_compress_image`, and `probe_media` into the first built-in Gaffer plugin, enabled by default.
+- **FFmpeg plugin (`src/plugins/ffmpeg/`)**: extracted `ffmpeg_render`, `ffmpeg_compress_image`, and `probe_media` into the first built-in OBER plugin, enabled by default.
 - **Plugins modal (`Plugins (p)`)**: added a split-panel Plugins modal in the header menu to inspect plugin descriptions/health, enable or disable plugins, and toggle individual plugin tools live in the agent context.
 - **Ping provider**: a local LLM server with an OpenAI-compatible API, usable as the harness model. It has model discovery, a health check and a real context window from the server. You can configure it in `~/.talice` (`providers.ping.baseUrl`, `PING_BASE_URL`) and in the Model modal.
 - **Plan approval workflow**: `PLAN.md` moves through `none → pending_approval → approved ↔ revision_pending`. Asset generation and rendering stay blocked until the user approves the plan through the new `request_plan_approval` tool. When the user asks for edits, the plan unlocks so the agent can revise it and ask for approval again.
@@ -30,6 +36,7 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 - **`ffmpeg_compress_image` tool**: shrinks images so they fit the inline image limit for video models.
 - **Project Files panel**: clicking an entry opens it with the OS default app, or shows it in the file explorer if there is no default app.
 - **Plan panel**: shows `Awaiting Approval` and `Revision` in its title, and reads numbered checklists (`1. [ ]`).
+- **Project Files panel**: an `[open]` link after the header opens the project folder in the file explorer.
 
 ### Changed
 
@@ -37,6 +44,7 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 - `get_configured_models`, `ask_question`, and approved `request_plan_approval` now include workbench-aware `dispose` nudges (tailored to currently loaded planning tools) so small local models put back planning tools before execution.
 - `ffmpeg_render` and FFmpeg plugin instructions now include a concise `lavfi` synthetic color + sine-tone example so small local models do not hallucinate invalid audio/video flags.
 - Removed hardcoded FFmpeg/ffprobe references from `AgentLoop`, `project-rules.ts`, `PlanWorkflowController`, `get_configured_models`, `generate_media`, `DEFAULT_SYSTEM_PROMPT`, `ToolExecutionWidget`, and info modals; tools now declare `writePathArgs`, `sideEffects`, and `formatSummary` generically, and `AgentLoop` injects enabled plugin descriptions and tools dynamically.
+- Prompt input: Enter now submits and Shift+Enter inserts a line break (Alt+Enter and Ctrl+J also insert one for terminals that don't report Shift). Ctrl+Enter and Ctrl+S still submit.
 - Split the agent runtime into modules: `agent/context/` (estimate, sequence, summary, truncate, manager), `agent/loop/` (model invoker, tool executor, project rules) and `agent/plan/`.
 - Moved the shared ffmpeg process handling into `ffmpeg-runner.ts`.
 - The Vercel and Ping providers now share one `OpenAiCompatibleProvider` client.

@@ -35,7 +35,7 @@ export interface LoadingMessageOptions {
   label?: string;
   message?: string;
   detail?: string;
-  /** Render the `Gaffer (...)` header row above the spinner. Defaults to true. */
+  /** Render the `OBER (...)` header row above the spinner. Defaults to true. */
   showHeader?: boolean;
   /** Show elapsed seconds once a step takes >= 1s. Defaults to true. */
   showElapsed?: boolean;
@@ -66,7 +66,7 @@ export class LoadingMessage {
 
   constructor(ctx: RenderContext, options?: LoadingMessageOptions) {
     this.ctx = ctx;
-    const label = options?.label ?? "Gaffer";
+    const label = options?.label ?? "OBER";
     this.message = options?.message ?? "Thinking";
     this.detail = options?.detail?.trim() ?? "";
     this.hasHeader = options?.showHeader ?? true;

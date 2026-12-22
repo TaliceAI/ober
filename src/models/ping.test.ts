@@ -178,7 +178,7 @@ describe("Ping provider", () => {
   });
 
   it("selection service activates Ping as a local harness model", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "talice-gaffer-ping-test-"));
+    const dir = await mkdtemp(join(tmpdir(), "talice-ober-ping-test-"));
     tempDirs.push(dir);
     mockFetch(async () => Response.json(PING_MODELS_BODY));
 

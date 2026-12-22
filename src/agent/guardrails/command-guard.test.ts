@@ -10,9 +10,7 @@ import type { AgentEvent, ModelProvider, ModelResponse } from "../types.ts";
 
 const tempDirs: string[] = [];
 
-async function createTempDir(
-  prefix = "talice-gaffer-rm-test-",
-): Promise<string> {
+async function createTempDir(prefix = "talice-ober-rm-test-"): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;

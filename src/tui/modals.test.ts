@@ -11,7 +11,7 @@ import {
   createFfmpegPlugin,
   PluginManager,
 } from "../plugins/index.ts";
-import { GafferHeader, type HeaderMenuAction } from "./header.ts";
+import { OberHeader, type HeaderMenuAction } from "./header.ts";
 import { AboutModal, HelpModal } from "./info-modals.ts";
 import { ModelConfigModal } from "./model-modal.ts";
 import { PluginsModal } from "./plugins-modal.ts";
@@ -19,7 +19,7 @@ import { PluginsModal } from "./plugins-modal.ts";
 const tempDirs: string[] = [];
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "talice-gaffer-tui-test-"));
+  const dir = await mkdtemp(join(tmpdir(), "talice-ober-tui-test-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -66,11 +66,11 @@ async function waitUntil(
   expect(await predicate()).toBe(true);
 }
 
-describe("GafferHeader menu and layout", () => {
-  it("moves tagline after Gaffer title and makes Model (m), Plugins (p), About (a), Help (h) clickable", async () => {
+describe("OberHeader menu and layout", () => {
+  it("moves tagline after OBER title and makes Model (m), Plugins (p), About (a), Help (h) clickable", async () => {
     const setup = await createTestRenderer({ width: 120, height: 12 });
     const clicked: HeaderMenuAction[] = [];
-    const header = new GafferHeader(setup.renderer, {
+    const header = new OberHeader(setup.renderer, {
       sessionId: "ses_12345678",
       modelLabel: "ollama:ornith-1.5:9b",
       projectDir: "/tmp/demo-video",
@@ -84,9 +84,7 @@ describe("GafferHeader menu and layout", () => {
       const frame = setup.captureCharFrame();
       const lines = frame.split("\n");
 
-      const titleRow = lines.findIndex((line) =>
-        line.includes("TALICE GAFFER"),
-      );
+      const titleRow = lines.findIndex((line) => line.includes("TALICE OBER"));
       expect(titleRow).toBeGreaterThanOrEqual(0);
       expect(lines[titleRow]!).toContain("Autonomous Media Generation Harness");
 
@@ -150,7 +148,7 @@ describe("AboutModal and HelpModal", () => {
       await setup.renderOnce();
 
       const aboutFrame = setup.captureCharFrame();
-      expect(aboutFrame).toContain("About Talice Gaffer");
+      expect(aboutFrame).toContain("About Talice OBER");
       expect(aboutFrame).toContain("Autonomous Media Generation Harness");
       expect(aboutFrame).toContain("Current Environment");
       expect(aboutFrame).toContain("config.json");

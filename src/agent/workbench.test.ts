@@ -24,7 +24,7 @@ import { normalizeToolNameList, ToolWorkbench } from "./workbench.ts";
 const tempDirs: string[] = [];
 
 async function createTempDir(
-  prefix = "talice-gaffer-workbench-",
+  prefix = "talice-ober-workbench-",
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
   tempDirs.push(dir);

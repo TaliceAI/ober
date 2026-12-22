@@ -8,10 +8,10 @@ import {
   createDefaultConfig,
   type ConfigStoreOptions,
 } from "../config/store.ts";
-import type { GafferConfig } from "../config/types.ts";
+import type { OberConfig } from "../config/types.ts";
 import { syncPluginToolsToRegistry } from "./tool-selection.ts";
 import type {
-  GafferPlugin,
+  OberPlugin,
   PluginHealthStatus,
   PluginState,
   PluginToolDefinition,
@@ -19,13 +19,13 @@ import type {
 
 export interface PluginManagerOptions extends ConfigStoreOptions {
   store?: ConfigStore;
-  plugins?: readonly GafferPlugin[];
+  plugins?: readonly OberPlugin[];
   /** Skip reading/writing ~/.talice/config.json (useful for isolated tests). */
   inMemory?: boolean;
 }
 
 interface InternalPluginRecord {
-  plugin: GafferPlugin;
+  plugin: OberPlugin;
   enabled: boolean;
   tools: readonly PluginToolDefinition[];
   disabledTools: Set<string>;
@@ -45,7 +45,7 @@ function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
 }
 
 /**
- * Manages registered Gaffer plugins, their persisted enable/disable state,
+ * Manages registered OBER plugins, their persisted enable/disable state,
  * per-tool selection, health inspection, and synchronization into AgentLoop.
  */
 export class PluginManager {
@@ -54,7 +54,7 @@ export class PluginManager {
   private readonly inMemory: boolean;
   private readonly records = new Map<string, InternalPluginRecord>();
   private readonly listeners = new Set<PluginChangeListener>();
-  private config: GafferConfig;
+  private config: OberConfig;
 
   constructor(options?: PluginManagerOptions) {
     this.inMemory = Boolean(options?.inMemory);
@@ -68,7 +68,7 @@ export class PluginManager {
     }
   }
 
-  register(plugin: GafferPlugin): this {
+  register(plugin: OberPlugin): this {
     if (this.records.has(plugin.id)) {
       throw new Error(`Plugin "${plugin.id}" is already registered`);
     }
@@ -124,7 +124,7 @@ export class PluginManager {
     };
   }
 
-  getPlugin(pluginId: string): GafferPlugin | undefined {
+  getPlugin(pluginId: string): OberPlugin | undefined {
     return this.records.get(pluginId)?.plugin;
   }
 

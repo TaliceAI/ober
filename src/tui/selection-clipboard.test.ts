@@ -30,7 +30,7 @@ import { theme } from "./theme.ts";
 const tempDirs: string[] = [];
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "talice-gaffer-selection-test-"));
+  const dir = await mkdtemp(join(tmpdir(), "talice-ober-selection-test-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -267,11 +267,11 @@ describe("TUI automatic copy-on-select and area selection", () => {
       });
       msg1.add(
         new TextRenderable(renderer, {
-          content: t`${bold(fg(theme.accent)("Gaffer"))}`,
+          content: t`${bold(fg(theme.accent)("OBER"))}`,
         }),
       );
       const body1 = new TextRenderable(renderer, {
-        content: "First selectable message from Gaffer",
+        content: "First selectable message from OBER",
         fg: theme.text,
         wrapMode: "word",
       });
@@ -350,7 +350,7 @@ describe("TUI automatic copy-on-select and area selection", () => {
       await mockMouse.drag(body2.x + 20, body2.y + 3, body1.x, body1.y);
       await Bun.sleep(5);
       expect(recorder.copied.at(-1)).toBe(
-        "First selectable message from Gaffer\nYou\nSecond reply line here",
+        "First selectable message from OBER\nYou\nSecond reply line here",
       );
       expect(copyEvents.at(-1)?.lineCount).toBe(3);
 

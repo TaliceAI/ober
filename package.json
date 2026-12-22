@@ -1,5 +1,5 @@
 {
-  "name": "talice-gaffer",
+  "name": "talice-ober",
   "description": "CLI AI-driven media generation harness for Talice AI",
   "module": "index.ts",
   "type": "module",

@@ -18,7 +18,7 @@ import {
   createSelectedToolRegistry,
   type PluginManager,
 } from "../plugins/index.ts";
-import { GafferHeader, type HeaderMenuAction } from "./header.ts";
+import { OberHeader, type HeaderMenuAction } from "./header.ts";
 import {
   AboutModal,
   HelpModal,
@@ -49,7 +49,7 @@ export interface StartTuiOptions {
 }
 
 const FOCUSED_INPUT_HINT =
-  " Esc: menu keys (m/p/a/h) · Alt/Ctrl+Enter: send · Ctrl+C: quit ";
+  " Enter: send · Shift+Enter: newline · Esc: menu keys · Ctrl+C: quit ";
 const BLURRED_INPUT_HINT =
   " Menu mode: m=Model · p=Plugins · a=About · h=Help · i/Enter: type ";
 const COPY_FEEDBACK_CLEAR_MS = 2_500;
@@ -185,7 +185,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   });
 
   // Top Header: Logo + Tagline + Clickable Menu Hint + Session Info + Project Dir
-  const header = new GafferHeader(renderer, {
+  const header = new OberHeader(renderer, {
     sessionId,
     modelLabel: formatModelLabel(activeService),
     projectDir,
@@ -256,7 +256,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   feedController = new WorkspaceFeedController({
     renderer,
     feedBox,
-    getAssistantLabel: () => `Gaffer (${activeService.model})`,
+    getAssistantLabel: () => `OBER (${activeService.model})`,
     getTool: (name) => agent.getTool(name),
     setStatus: (label, color) => setStatus(label, color),
     onPlanState: (status) => {
@@ -325,6 +325,16 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     wrapMode: "word",
     keyBindings: [
       ...defaultTextareaKeyBindings,
+      // Enter submits; Shift+Enter inserts a line break. Shift+Enter needs a
+      // terminal that reports modifiers (Kitty keyboard protocol), so Alt+Enter
+      // and Ctrl+J (linefeed) also insert a line break as fallbacks.
+      { name: "return", action: "submit" },
+      { name: "kpenter", action: "submit" },
+      { name: "return", shift: true, action: "newline" },
+      { name: "kpenter", shift: true, action: "newline" },
+      { name: "return", meta: true, action: "newline" },
+      { name: "kpenter", meta: true, action: "newline" },
+      { name: "linefeed", action: "newline" },
       { name: "return", ctrl: true, action: "submit" },
       { name: "s", ctrl: true, action: "submit" },
     ],
@@ -613,7 +623,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     } finally {
       clearActiveQuestion();
       if (!isDestroyed && resolvedAnswer) {
-        appendMessage("assistant", request.question, "Gaffer · Question");
+        appendMessage("assistant", request.question, "OBER · Question");
         appendMessage(
           "user",
           resolvedAnswer.cancelled ? "(Cancelled)" : resolvedAnswer.answer,

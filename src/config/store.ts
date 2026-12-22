@@ -13,8 +13,8 @@ import { resolveOmlxBaseUrl } from "../models/omlx.ts";
 import { DEFAULT_PING_BASE_URL } from "../models/ping.ts";
 import type {
   ConfiguredMediaModel,
-  GafferAuth,
-  GafferConfig,
+  OberAuth,
+  OberConfig,
   HarnessModelConfig,
   HarnessProviderType,
   InitializeConfigResult,
@@ -67,7 +67,7 @@ export function resolveTaliceConfigDir(options?: {
 
 export function createDefaultConfig(
   env: NodeJS.ProcessEnv = process.env,
-): GafferConfig {
+): OberConfig {
   return {
     version: 1,
     harnessModel: {
@@ -182,7 +182,7 @@ function normalizePlugins(raw: unknown): Record<string, PluginConfigEntry> {
 export function normalizeConfig(
   raw: unknown,
   env: NodeJS.ProcessEnv = process.env,
-): GafferConfig {
+): OberConfig {
   const defaults = createDefaultConfig(env);
   if (!isRecord(raw)) return defaults;
 
@@ -235,9 +235,9 @@ export function normalizeConfig(
   };
 }
 
-export function normalizeAuth(raw: unknown): GafferAuth {
+export function normalizeAuth(raw: unknown): OberAuth {
   if (!isRecord(raw)) return {};
-  const auth: GafferAuth = {};
+  const auth: OberAuth = {};
   if (isRecord(raw.vercel)) {
     const apiKey =
       typeof raw.vercel.apiKey === "string" ? raw.vercel.apiKey.trim() : "";
@@ -319,7 +319,7 @@ export class ConfigStore {
     }
 
     const configExisted = await pathExists(this.configPath);
-    let config: GafferConfig;
+    let config: OberConfig;
     if (!configExisted) {
       config = createDefaultConfig(this.env);
       await atomicWriteJson(this.configPath, config);
@@ -340,7 +340,7 @@ export class ConfigStore {
     };
   }
 
-  async loadConfig(): Promise<GafferConfig> {
+  async loadConfig(): Promise<OberConfig> {
     try {
       const content = await readFile(this.configPath, "utf8");
       return normalizeConfig(JSON.parse(content), this.env);
@@ -349,14 +349,14 @@ export class ConfigStore {
     }
   }
 
-  async saveConfig(config: GafferConfig): Promise<GafferConfig> {
+  async saveConfig(config: OberConfig): Promise<OberConfig> {
     await mkdir(this.configDir, { recursive: true });
     const sanitized = normalizeConfig(config, this.env);
     await atomicWriteJson(this.configPath, sanitized);
     return sanitized;
   }
 
-  async loadAuth(): Promise<GafferAuth> {
+  async loadAuth(): Promise<OberAuth> {
     try {
       const content = await readFile(this.authPath, "utf8");
       return normalizeAuth(JSON.parse(content));
@@ -365,14 +365,14 @@ export class ConfigStore {
     }
   }
 
-  async saveAuth(auth: GafferAuth): Promise<GafferAuth> {
+  async saveAuth(auth: OberAuth): Promise<OberAuth> {
     await mkdir(this.configDir, { recursive: true });
     const sanitized = normalizeAuth(auth);
     await atomicWriteJson(this.authPath, sanitized, { mode: 0o600 });
     return sanitized;
   }
 
-  resolveVercelApiKey(auth?: GafferAuth): ResolvedApiKey {
+  resolveVercelApiKey(auth?: OberAuth): ResolvedApiKey {
     const fromAuth = auth?.vercel?.apiKey?.trim();
     if (fromAuth) {
       return { apiKey: fromAuth, source: "auth" };
@@ -384,10 +384,10 @@ export class ConfigStore {
     return { source: "none" };
   }
 
-  async setVercelApiKey(apiKey: string): Promise<GafferAuth> {
+  async setVercelApiKey(apiKey: string): Promise<OberAuth> {
     const current = await this.loadAuth();
     const trimmed = apiKey.trim();
-    const next: GafferAuth = { ...current };
+    const next: OberAuth = { ...current };
     if (trimmed) {
       next.vercel = { apiKey: trimmed };
     } else {
@@ -396,7 +396,7 @@ export class ConfigStore {
     return this.saveAuth(next);
   }
 
-  resolveOmlxApiKey(auth?: GafferAuth): ResolvedApiKey {
+  resolveOmlxApiKey(auth?: OberAuth): ResolvedApiKey {
     const fromAuth = auth?.omlx?.apiKey?.trim();
     if (fromAuth) {
       return { apiKey: fromAuth, source: "auth" };
@@ -408,10 +408,10 @@ export class ConfigStore {
     return { source: "none" };
   }
 
-  async setOmlxApiKey(apiKey: string): Promise<GafferAuth> {
+  async setOmlxApiKey(apiKey: string): Promise<OberAuth> {
     const current = await this.loadAuth();
     const trimmed = apiKey.trim();
-    const next: GafferAuth = { ...current };
+    const next: OberAuth = { ...current };
     if (trimmed) {
       next.omlx = { apiKey: trimmed };
     } else {
@@ -420,7 +420,7 @@ export class ConfigStore {
     return this.saveAuth(next);
   }
 
-  async setHarnessModel(selection: HarnessModelConfig): Promise<GafferConfig> {
+  async setHarnessModel(selection: HarnessModelConfig): Promise<OberConfig> {
     const current = await this.loadConfig();
     return this.saveConfig({
       ...current,
@@ -431,7 +431,7 @@ export class ConfigStore {
     });
   }
 
-  async addMediaModel(model: ConfiguredMediaModel): Promise<GafferConfig> {
+  async addMediaModel(model: ConfiguredMediaModel): Promise<OberConfig> {
     const current = await this.loadConfig();
     const id = model.id.trim();
     if (!id) return current;
@@ -445,7 +445,7 @@ export class ConfigStore {
     });
   }
 
-  async removeMediaModel(modelId: string): Promise<GafferConfig> {
+  async removeMediaModel(modelId: string): Promise<OberConfig> {
     const current = await this.loadConfig();
     const target = modelId.trim().toLowerCase();
     return this.saveConfig({
@@ -459,7 +459,7 @@ export class ConfigStore {
   async setPluginEnabled(
     pluginId: string,
     enabled: boolean,
-  ): Promise<GafferConfig> {
+  ): Promise<OberConfig> {
     const id = pluginId.trim();
     const current = await this.loadConfig();
     if (!id) return current;
@@ -481,7 +481,7 @@ export class ConfigStore {
     toolName: string,
     enabled: boolean,
     defaultPluginEnabled = true,
-  ): Promise<GafferConfig> {
+  ): Promise<OberConfig> {
     const id = pluginId.trim();
     const tool = toolName.trim();
     const current = await this.loadConfig();

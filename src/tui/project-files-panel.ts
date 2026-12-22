@@ -16,6 +16,7 @@ import { openWithSystem, type SystemOpenResult } from "./system-open.ts";
 import { theme } from "./theme.ts";
 
 export const EMPTY_PROJECT_FILES_MESSAGE = "No project files yet";
+export const OPEN_FOLDER_LABEL = "[open]";
 
 const IGNORED_NAMES = new Set([".git", "node_modules", ".DS_Store"]);
 
@@ -198,6 +199,7 @@ export class ProjectFilesPanel {
   private selectedRelPath: string | null = null;
   private hoveredRelPath: string | null = null;
   private readonly rows = new Map<string, BoxRenderable>();
+  private readonly openFolderLink: TextRenderable;
   private feedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(ctx: RenderContext, options: ProjectFilesPanelOptions) {
@@ -224,6 +226,31 @@ export class ProjectFilesPanel {
       title: " Project Files ",
       titleColor: theme.accent,
     });
+
+    // Clickable "[open]" link drawn on the top border, right after the title.
+    // Absolute offsets start inside the border, while the title starts at
+    // column 2, hence `left = title.length + 1`.
+    this.openFolderLink = new TextRenderable(ctx, {
+      id: "project-files-open-folder",
+      content: OPEN_FOLDER_LABEL,
+      fg: theme.textMuted,
+      position: "absolute",
+      top: -1,
+      left: 1,
+      zIndex: 10,
+      selectable: false,
+      onMouseDown: (event) => {
+        event.stopPropagation();
+        void this.openProjectFolder();
+      },
+      onMouseOver: () => {
+        this.openFolderLink.fg = theme.accent;
+      },
+      onMouseOut: () => {
+        this.openFolderLink.fg = theme.textMuted;
+      },
+    });
+    this.element.add(this.openFolderLink);
 
     this.renderEmptyState();
     this.startWatching();
@@ -266,6 +293,31 @@ export class ProjectFilesPanel {
   /** The entry last clicked (highlighted in the list). */
   get selectedPath(): string | null {
     return this.selectedRelPath;
+  }
+
+  /** Opens the project root folder in the system file explorer. */
+  async openProjectFolder(): Promise<SystemOpenResult> {
+    let result: SystemOpenResult;
+    try {
+      result = await this.openPath(this.projectDir, true);
+    } catch (err) {
+      result = {
+        action: "failed",
+        detail: err instanceof Error ? err.message : String(err),
+      };
+    }
+    this.showFeedback(
+      result.action === "failed"
+        ? `✗ Can't open project folder${result.detail ? `: ${result.detail}` : ""}`
+        : "✓ Opened project folder",
+    );
+    return result;
+  }
+
+  private setTitle(title: string): void {
+    this.element.title = title;
+    this.element.titleColor = theme.accent;
+    this.openFolderLink.left = title.length + 1;
   }
 
   /** Selects an entry and opens it with the system explorer / viewer. */
@@ -379,8 +431,7 @@ export class ProjectFilesPanel {
 
   private renderEmptyState(): void {
     this.clearActiveBody();
-    this.element.title = " Project Files ";
-    this.element.titleColor = theme.accent;
+    this.setTitle(" Project Files ");
 
     const emptyBox = new BoxRenderable(this.ctx, {
       id: "project-files-empty-state",
@@ -410,8 +461,7 @@ export class ProjectFilesPanel {
 
   private renderEntries(snapshot: ProjectFilesSnapshot): void {
     this.clearActiveBody();
-    this.element.title = ` Project Files (${snapshot.totalFiles}) `;
-    this.element.titleColor = theme.accent;
+    this.setTitle(` Project Files (${snapshot.totalFiles}) `);
 
     const scrollBox = new ScrollBoxRenderable(this.ctx, {
       id: "project-files-scroll",

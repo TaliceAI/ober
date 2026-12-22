@@ -4,7 +4,7 @@ import type { ToolOutputStream } from "../agent/types.ts";
 /**
  * MCP-inspired local plugin protocol types.
  *
- * A Gaffer plugin mirrors an MCP server without a network or REST transport:
+ * A OBER plugin mirrors an MCP server without a network or REST transport:
  * - Manifest metadata (agent-discoverable description, instructions, capabilities)
  * - Tool schema catalog (`listTools`)
  * - Local execution backend (`callTool`) with real-time streaming events
@@ -90,7 +90,7 @@ export interface PluginBackend {
   checkHealth?(signal?: AbortSignal): Promise<PluginHealthStatus>;
 }
 
-export interface GafferPlugin {
+export interface OberPlugin {
   readonly id: string;
   readonly name: string;
   readonly version: string;
@@ -113,7 +113,7 @@ export interface PluginToolState {
 }
 
 export interface PluginState {
-  plugin: GafferPlugin;
+  plugin: OberPlugin;
   enabled: boolean;
   tools: PluginToolState[];
   health?: PluginHealthStatus;

@@ -1,7 +1,7 @@
 import { createFfmpegPlugin } from "./ffmpeg/index.ts";
 import { PluginManager, type PluginManagerOptions } from "./manager.ts";
 import { createSelectedToolRegistry } from "./tool-selection.ts";
-import type { GafferPlugin } from "./types.ts";
+import type { OberPlugin } from "./types.ts";
 import type { ToolRegistry } from "../agent/tools.ts";
 
 export * from "./types.ts";
@@ -10,15 +10,15 @@ export * from "./tool-selection.ts";
 export * from "./manager.ts";
 export * from "./ffmpeg/index.ts";
 
-/** Returns fresh instances of all built-in Gaffer plugins. */
-export function createBuiltinPlugins(): GafferPlugin[] {
+/** Returns fresh instances of all built-in OBER plugins. */
+export function createBuiltinPlugins(): OberPlugin[] {
   return [createFfmpegPlugin()];
 }
 
 /** Creates a PluginManager preloaded with all built-in plugins. */
 export function createDefaultPluginManager(
   options?: Omit<PluginManagerOptions, "plugins"> & {
-    plugins?: readonly GafferPlugin[];
+    plugins?: readonly OberPlugin[];
   },
 ): PluginManager {
   return new PluginManager({

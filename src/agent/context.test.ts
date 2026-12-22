@@ -65,7 +65,7 @@ describe("ContextManager", () => {
     }
 
     const prepared = manager.prepareRequest({
-      systemPrompt: "You are Talice Gaffer.",
+      systemPrompt: "You are Talice OBER.",
       tools: [],
       history,
     });
@@ -106,7 +106,7 @@ describe("ContextManager", () => {
       }
 
       const prepared = manager.prepareRequest({
-        systemPrompt: "You are Talice Gaffer.",
+        systemPrompt: "You are Talice OBER.",
         tools: [],
         history,
       });
@@ -160,7 +160,7 @@ describe("ContextManager", () => {
     ];
 
     const prepared = manager.prepareRequest({
-      systemPrompt: "You are Talice Gaffer.",
+      systemPrompt: "You are Talice OBER.",
       tools: [],
       history,
     });
@@ -213,7 +213,7 @@ describe("ContextManager", () => {
     }
 
     const prepared = manager.prepareRequest({
-      systemPrompt: "You are Talice Gaffer.",
+      systemPrompt: "You are Talice OBER.",
       tools: [],
       history,
       forceCompact: true,
@@ -359,7 +359,7 @@ describe("ContextManager", () => {
     ];
 
     const prepared = manager.prepareRequest({
-      systemPrompt: "You are Talice Gaffer.",
+      systemPrompt: "You are Talice OBER.",
       tools: [],
       history,
       forceCompact: true,

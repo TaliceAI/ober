@@ -351,8 +351,8 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(step3Messages[4]?.toolName).toBe("read_file");
     expect(step3Messages[4]?.content).toContain("# Storyboard");
 
-    // Persistent memory keeps full grounded assistant(toolCalls) + tool exchanges
-    const stored = loop.memory.getMessages();
+    // The session keeps full grounded assistant(toolCalls) + tool exchanges
+    const stored = loop.session.getMessages();
     expect(stored.map((m) => m.role)).toEqual([
       "user",
       "assistant",
@@ -581,7 +581,7 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(events.some((e) => e.type === "error")).toBe(true);
   });
 
-  it("truncates oversized tool outputs at serialization time and persists the bounded result in memory", async () => {
+  it("caps oversized tool outputs in requests and keeps the full result in the session", async () => {
     const projectDir = await createTempDir("talice-ober-cap-proj-");
     const seenToolMessages: string[] = [];
     let callCount = 0;
@@ -633,11 +633,11 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(parsed.outputPreview).toContain("HEADER-");
     expect(parsed.outputPreview).toContain("-FOOTER");
     expect(parsed.outputPreview).toContain("[truncated");
-    const storedToolMsg = loop.memory
+    const storedToolMsg = loop.session
       .getMessages()
       .find((m) => m.role === "tool");
     expect(storedToolMsg).toBeDefined();
-    expect(storedToolMsg!.content.length).toBeLessThanOrEqual(1200);
+    expect(storedToolMsg!.content).toContain("A".repeat(5000));
   });
 
   it("retains ask_question answers across later steps and annotates duplicate read-only calls", async () => {
@@ -968,12 +968,12 @@ describe("AgentLoop multi-step tool execution", () => {
     const loop = new AgentLoop({ provider, projectDir, logger: false });
     loop.onEvent((event) => events.push(event));
     for (let i = 0; i < 10; i += 1) {
-      loop.memory.addMessage(
+      loop.session.addMessage(
         i % 2 === 0 ? "user" : "assistant",
         `${i} ${"x".repeat(3_000)}`,
       );
     }
-    const before = loop.memory.getMessages();
+    const before = loop.session.getMessages();
 
     expect((await loop.runTurn("Continue the video.")).ok).toBe(true);
     expect(sentChars[1]!).toBeLessThan(sentChars[0]!);
@@ -982,7 +982,7 @@ describe("AgentLoop multi-step tool execution", () => {
         (e) => e.type === "context:compacted" && e.reason === "memory_pressure",
       ),
     ).toBe(true);
-    expect(loop.memory.getMessages().slice(0, before.length)).toEqual(before);
+    expect(loop.session.getMessages().slice(0, before.length)).toEqual(before);
 
     // The next turn sends the full history again.
     await loop.runTurn("And now the audio.");
@@ -1007,14 +1007,14 @@ describe("AgentLoop multi-step tool execution", () => {
       contextPolicy: { compactionTriggerRatio: 0.7 },
     });
 
-    const budget = loop.context.getBudget();
+    const budget = loop.session.getBudget();
     expect(budget.contextWindow).toBe(12_000);
     expect(budget.reserveOutputTokens).toBe(2_000);
   });
 });
 
 describe("AgentLoop message identity", () => {
-  it("stores the exact messages it emits (ids match between events and memory)", async () => {
+  it("stores the exact messages it emits (ids match between events and session)", async () => {
     const projectDir = await createTempDir();
     let callCount = 0;
     const provider: ModelProvider = {
@@ -1046,7 +1046,7 @@ describe("AgentLoop message identity", () => {
 
     await loop.runTurn("What files are here?");
 
-    const storedIds = loop.memory.getMessages().map((m) => m.id);
+    const storedIds = loop.session.getMessages().map((m) => m.id);
     expect(storedIds).toEqual(emittedIds);
   });
 });
@@ -1202,8 +1202,8 @@ describe("Streaming whitespace suppression and ephemeral activity events", () =>
       },
     ]);
 
-    // Stored assistant messages are trimmed (no "\n\n" pollution in memory)
-    const assistantMessages = loop.memory
+    // Stored assistant messages are trimmed (no "\n\n" pollution in the session)
+    const assistantMessages = loop.session
       .getMessages()
       .filter((m) => m.role === "assistant");
     expect(assistantMessages.map((m) => m.content)).toEqual([

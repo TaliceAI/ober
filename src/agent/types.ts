@@ -70,6 +70,8 @@ export interface QuestionOption {
 
 export interface QuestionRequest {
   id: string;
+  /** Heading of the dialog. Defaults to a question from the agent. */
+  title?: string;
   question: string;
   type: QuestionType;
   options?: QuestionOption[];
@@ -99,7 +101,7 @@ export type AskQuestionHandler = (
 export type ToolOutputStream = "stdout" | "stderr";
 
 export type AgentActivityKind =
-  "thinking" | "preparing_tool" | "loading_tool" | "retrying";
+  "thinking" | "preparing_tool" | "loading_tool" | "retrying" | "compacting";
 
 export type AgentEvent =
   | { type: "turn:start"; step: number }
@@ -135,7 +137,12 @@ export type AgentEvent =
   | {
       type: "context:compacted";
       step: number;
-      reason: "threshold" | "overflow_retry" | "memory_pressure";
+      reason:
+        | "threshold"
+        | "overflow_retry"
+        | "memory_pressure"
+        | "model_change"
+        | "manual";
       beforeTokens: number;
       afterTokens: number;
       /** Null when the provider does not report one. */

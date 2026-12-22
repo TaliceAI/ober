@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 export type SessionLogLevel = "DEBUG" | "INFO" | "WARN" | "ERROR";
@@ -84,7 +84,8 @@ export class SessionLogger {
       const pending = this.entries.slice(this.flushedCount).join("");
       if (!this.fileCreated) {
         mkdirSync(dirname(this.filePath), { recursive: true });
-        writeFileSync(this.filePath, pending, "utf8");
+        // A resumed session continues its earlier file.
+        appendFileSync(this.filePath, pending, "utf8");
         this.fileCreated = true;
       } else if (pending.length > 0) {
         appendFileSync(this.filePath, pending, "utf8");

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { ContextBudget, ToolDescriptorLike } from "./context/index.ts";
 import type { AgentMessage, ModelResponse, ToolCall } from "./types.ts";
@@ -16,7 +16,7 @@ export interface LlmDebugLoggerOptions {
 
 export interface LlmDebugContextSnapshot {
   compacted: boolean;
-  historyCompacted: boolean;
+  mementoId: string;
   beforeTokens: number;
   afterTokens: number;
   rawEstimatedAfterTokens: number;
@@ -167,7 +167,8 @@ export class LlmDebugLogger {
       const pending = this.serializedLines.slice(this.flushedCount).join("");
       if (!this.fileCreated) {
         mkdirSync(dirname(this.filePath), { recursive: true });
-        writeFileSync(this.filePath, pending, "utf8");
+        // A resumed session continues its earlier file.
+        appendFileSync(this.filePath, pending, "utf8");
         this.fileCreated = true;
       } else if (pending.length > 0) {
         appendFileSync(this.filePath, pending, "utf8");

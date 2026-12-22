@@ -1,7 +1,10 @@
-import { serializeToolResult } from "../context/index.ts";
+import {
+  createMessage,
+  tagToolCalls,
+  type SessionContext,
+} from "../context/index.ts";
 import type { Guardrails } from "../guardrails/guardrails.ts";
 import type { SessionLogger } from "../logger.ts";
-import { createMessage, type AgentMemory } from "../memory.ts";
 import {
   validatePlanCheckboxOnlyUpdate,
   type PlanWorkflowController,
@@ -20,7 +23,7 @@ import type {
   ToolCall,
   ToolResult,
 } from "../types.ts";
-import { stableStringify } from "../util.ts";
+import { safeJsonStringify, stableStringify } from "../util.ts";
 import type { ToolWorkbench } from "../workbench.ts";
 import type { PlanWriteInspector } from "./project-rules.ts";
 
@@ -30,12 +33,11 @@ export interface ToolExecutorDeps {
   tools: ToolRegistry;
   workbench: ToolWorkbench;
   guardrails: Guardrails;
-  memory: AgentMemory;
+  session: SessionContext;
   planWorkflow: PlanWorkflowController;
   inspectPlanWrite: PlanWriteInspector;
   logger?: SessionLogger;
   emit: (event: AgentEvent) => void;
-  maxToolResultChars: () => number;
   askQuestion: (step: number) => AskQuestionHandler | undefined;
   mediaRuntime: () => MediaRuntimeAccess | undefined;
   pluginRuntime: () => PluginRuntimeAccess | undefined;
@@ -62,7 +64,7 @@ function withNote(output: unknown, note: string): unknown {
 /**
  * Executes one model step's tool calls: guardrail checks, execution, plan
  * workflow sync, duplicate read detection, and committing the complete
- * assistant(toolCalls) + tool results exchange to memory atomically.
+ * assistant(toolCalls) + tool results exchange to the session atomically.
  */
 export class ToolExecutor {
   /** Read-only call signatures seen since the last mutation in this turn. */
@@ -106,7 +108,13 @@ export class ToolExecutor {
           );
         }
       }
-      this.deps.memory.appendMessages([assistantMessage, ...results]);
+      this.deps.session.append(
+        [assistantMessage, ...results],
+        tagToolCalls(toolCalls, {
+          projectDir: this.deps.projectDir,
+          sideEffectsOf: (name) => this.deps.tools.sideEffectsOf(name),
+        }),
+      );
     }
   }
 
@@ -180,10 +188,8 @@ export class ToolExecutor {
       ? result
       : this.annotateDuplicateRead(call, result);
 
-    return toolMessage(
-      call,
-      serializeToolResult(finalResult, this.deps.maxToolResultChars()),
-    );
+    // Stored in full; the session context limits what the model sees.
+    return toolMessage(call, safeJsonStringify(finalResult));
   }
 
   /** Returns the block reason, or undefined when the call is allowed. */

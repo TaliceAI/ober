@@ -1,5 +1,12 @@
 import { resolve } from "node:path";
-import { ContextManager, type ContextPolicy } from "./context/index.ts";
+import {
+  Level,
+  SessionContext,
+  type ContextMemento,
+  type ContextPolicy,
+  type RequestShape,
+  type Tag,
+} from "./context/index.ts";
 import { Guardrails } from "./guardrails/index.ts";
 import { LlmDebugLogger } from "./llm-debug-logger.ts";
 import { SessionLogger } from "./logger.ts";
@@ -12,7 +19,6 @@ import {
   registerProjectRules,
 } from "./loop/project-rules.ts";
 import { ToolExecutor } from "./loop/tool-executor.ts";
-import { AgentMemory } from "./memory.ts";
 import {
   PlanWorkflowController,
   readExistingPlanContent,
@@ -35,7 +41,6 @@ import { ToolWorkbench, type ToolWorkbenchOptions } from "./workbench.ts";
 
 export type AgentEventListener = (event: AgentEvent) => void;
 
-export const DEFAULT_MAX_TOOL_RESULT_CHARS = 8_000;
 export const DEFAULT_MAX_COMPACTION_RETRIES = 2;
 
 const PLAN_STATUS_NOTES: Record<PlanApprovalStatus, string> = {
@@ -54,7 +59,7 @@ export interface AgentLoopConfig {
   projectDir?: string;
   systemPrompt?: string;
   tools?: ToolRegistry;
-  memory?: AgentMemory;
+  session?: SessionContext;
   guardrails?: Guardrails;
   logger?: SessionLogger | false;
   /**
@@ -67,6 +72,7 @@ export interface AgentLoopConfig {
   askQuestion?: AskQuestionHandler;
   mediaRuntime?: MediaRuntimeAccess;
   pluginRuntime?: PluginRuntimeAccess;
+  /** Overrides the tool result size derived from the context window. */
   maxToolResultChars?: number;
   contextPolicy?: ContextPolicy;
   /**
@@ -88,6 +94,11 @@ export interface AgentLoopConfig {
   workbench?: boolean | ToolWorkbenchOptions;
 }
 
+export interface CompactResult {
+  beforeTokens: number;
+  afterTokens: number;
+}
+
 export interface RunTurnResult {
   ok: boolean;
   finalText: string;
@@ -99,18 +110,14 @@ export class AgentLoop {
   readonly projectDir: string;
   readonly tools: ToolRegistry;
   readonly workbench: ToolWorkbench;
-  readonly memory: AgentMemory;
+  readonly session: SessionContext;
   readonly guardrails: Guardrails;
   readonly logger?: SessionLogger;
   readonly llmDebugLogger?: LlmDebugLogger;
 
   private _provider: ModelProvider;
-  private _context: ContextManager;
-  private readonly contextPolicy?: ContextPolicy;
-  private readonly configuredMaxToolResultChars?: number;
   private readonly configuredRequirePlanApproval?: boolean;
   private readonly baseSystemPrompt: string;
-  private maxToolResultChars: number;
   private readonly listeners = new Set<AgentEventListener>();
   private readonly planWorkflow: PlanWorkflowController;
   private readonly modelInvoker: ModelInvoker;
@@ -127,30 +134,27 @@ export class AgentLoop {
     this.projectDir = resolve(config.projectDir ?? process.cwd());
     this.baseSystemPrompt = config.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
     this.tools = config.tools ?? new ToolRegistry();
-    this.memory = config.memory ?? new AgentMemory();
+    this.session =
+      config.session ??
+      new SessionContext({
+        policy: config.contextPolicy,
+        maxToolResultChars: config.maxToolResultChars,
+      });
     this.guardrails = config.guardrails ?? new Guardrails();
     this.askQuestionHandler = config.askQuestion;
     this.mediaRuntime = config.mediaRuntime;
-    this.contextPolicy = config.contextPolicy;
-    this.configuredMaxToolResultChars = config.maxToolResultChars;
     this.configuredRequirePlanApproval = config.requirePlanApproval;
 
     // Provider is the single source of truth for contextWindow & maxOutputTokens
-    this._context = ContextManager.forProvider(
-      this._provider,
-      this.contextPolicy,
-    );
-    const budget = this._context.getBudget();
-    this.maxToolResultChars = this.computeMaxToolResultChars(
-      budget.maxInputTokens,
-    );
+    this.session.setLimits(this._provider);
+    const budget = this.session.getBudget();
 
     this.logger =
       config.logger === false
         ? undefined
         : (config.logger ??
           new SessionLogger({
-            sessionId: this.memory.sessionId,
+            sessionId: this.session.sessionId,
             projectDir: this.projectDir,
             logDir: config.logDir,
           }));
@@ -162,7 +166,7 @@ export class AgentLoop {
           ? config.llmDebugLogger
           : config.llmDebugLogger === true || config.logger !== false
             ? new LlmDebugLogger({
-                sessionId: this.memory.sessionId,
+                sessionId: this.session.sessionId,
                 projectDir: this.projectDir,
                 logDir: config.logDir,
               })
@@ -200,11 +204,13 @@ export class AgentLoop {
     });
     this.modelInvoker = new ModelInvoker({
       provider: () => this._provider,
-      context: () => this._context,
-      memory: this.memory,
+      session: this.session,
       logger: this.logger,
       llmDebugLogger: this.llmDebugLogger,
       emit,
+      onSummaryCost: (usd) => {
+        this.spentUsd += usd;
+      },
       maxCompactionRetries: Math.max(
         0,
         config.contextPolicy?.maxCompactionRetries ??
@@ -217,16 +223,15 @@ export class AgentLoop {
     });
     this.toolExecutor = new ToolExecutor({
       projectDir: this.projectDir,
-      sessionId: this.memory.sessionId,
+      sessionId: this.session.sessionId,
       tools: this.tools,
       workbench: this.workbench,
       guardrails: this.guardrails,
-      memory: this.memory,
+      session: this.session,
       planWorkflow: this.planWorkflow,
       inspectPlanWrite,
       logger: this.logger,
       emit,
-      maxToolResultChars: () => this.maxToolResultChars,
       askQuestion: (step) => this.createToolAskQuestionHandler(step),
       mediaRuntime: () => this.mediaRuntime,
       pluginRuntime: () => this.pluginRuntime,
@@ -238,7 +243,7 @@ export class AgentLoop {
 
     const catalog = this.workbench.getCatalog();
     this.logger?.info("session:start", {
-      sessionId: this.memory.sessionId,
+      sessionId: this.session.sessionId,
       projectDir: this.projectDir,
       provider: this._provider.name,
       contextWindow: budget.contextWindow,
@@ -258,10 +263,6 @@ export class AgentLoop {
     return this._provider;
   }
 
-  get context(): ContextManager {
-    return this._context;
-  }
-
   get planStatus(): PlanApprovalStatus {
     return this.planWorkflow.status;
   }
@@ -274,11 +275,8 @@ export class AgentLoop {
   setProvider(provider: ModelProvider): void {
     const previousName = this._provider.name;
     this._provider = provider;
-    this._context = ContextManager.forProvider(provider, this.contextPolicy);
-    const budget = this._context.getBudget();
-    this.maxToolResultChars = this.computeMaxToolResultChars(
-      budget.maxInputTokens,
-    );
+    this.session.setLimits(provider);
+    const budget = this.session.getBudget();
     this.logger?.info("model:changed", {
       previousProvider: previousName,
       provider: provider.name,
@@ -343,7 +341,8 @@ export class AgentLoop {
       planExistsOnDisk: Boolean(await readExistingPlanContent(this.projectDir)),
     });
 
-    const userMessage = this.memory.addMessage("user", userPrompt);
+    this.session.save("turn");
+    const userMessage = this.session.addMessage("user", userPrompt);
     this.emit({ type: "message", message: userMessage });
     if (this.workbench.resetOnTurn) {
       this.workbench.clear();
@@ -363,8 +362,7 @@ export class AgentLoop {
           turn: currentTurn,
           step,
           userPrompt,
-          systemPrompt: await this.composeSystemPrompt(),
-          tools: this.workbench.toModelDescriptors(),
+          ...(await this.requestShape()),
           signal: options?.signal,
           buildEmptyResponseHint: (emptyResponse) =>
             this.workbench.buildEmptyResponseRecoveryHint(
@@ -387,7 +385,7 @@ export class AgentLoop {
         const toolCalls = response.toolCalls ?? [];
         if (toolCalls.length === 0) {
           this.assertValidCompletion(step, response);
-          const assistantMessage = this.memory.addMessage(
+          const assistantMessage = this.session.addMessage(
             "assistant",
             response.text ?? "",
           );
@@ -425,18 +423,80 @@ export class AgentLoop {
     });
   }
 
+  /**
+   * Compacts the session on request, between turns. With `tags`, matching
+   * entries are reduced to one line each. Otherwise the model summarizes
+   * everything except the latest exchange.
+   */
+  async compact(
+    options: { tags?: Tag[]; signal?: AbortSignal } = {},
+  ): Promise<CompactResult> {
+    const shape = await this.requestShape();
+    const before = this.session.prepare(shape);
+
+    if (options.tags?.length) {
+      if (this.session.query({ any: options.tags }).length === 0) {
+        throw new Error(`Nothing is tagged ${options.tags.join(" or ")}.`);
+      }
+      this.session.compact({ any: options.tags }, Level.Digest);
+    } else {
+      const request = this.session.manualSummary(shape);
+      if (!request) throw new Error("There is nothing to compact yet.");
+      const text = await this.modelInvoker.summarize(
+        request,
+        0,
+        options.signal,
+      );
+      if (!this.session.addSummary(request, text, { apply: true })) {
+        throw new Error(
+          "The model did not return a shorter summary. The session was not changed.",
+        );
+      }
+    }
+
+    const after = this.session.prepare(shape);
+    const result = {
+      beforeTokens: before.afterTokens,
+      afterTokens: after.afterTokens,
+    };
+    const event = {
+      step: 0,
+      reason: "manual" as const,
+      ...result,
+      contextWindow: after.budget.contextWindow,
+      maxInputTokens: after.budget.maxInputTokens,
+      messagesBefore: before.messagesAfter,
+      messagesAfter: after.messagesAfter,
+    };
+    this.logger?.info("context:compacted", event);
+    this.emit({ type: "context:compacted", ...event });
+    return result;
+  }
+
+  /**
+   * Returns the conversation to a saved point, between turns. Files are not
+   * reverted, so an existing PLAN.md needs approval again.
+   */
+  async rewind(memento: ContextMemento): Promise<void> {
+    this.session.restore(memento, "rewind");
+    this.workbench.clear();
+    this.planWorkflow.resetAfterRewind(
+      Boolean(await readExistingPlanContent(this.projectDir)),
+    );
+    this.logger?.info("session:rewound", { mementoId: memento.id });
+  }
+
+  private async requestShape(): Promise<RequestShape> {
+    return {
+      systemPrompt: await this.composeSystemPrompt(),
+      tools: this.workbench.toModelDescriptors(),
+    };
+  }
+
   private emit(event: AgentEvent): void {
     for (const listener of this.listeners) {
       listener(event);
     }
-  }
-
-  private computeMaxToolResultChars(maxInputTokens: number): number {
-    const defaultToolChars = Math.max(
-      1_024,
-      Math.min(DEFAULT_MAX_TOOL_RESULT_CHARS, Math.floor(maxInputTokens * 0.4)),
-    );
-    return Math.max(512, this.configuredMaxToolResultChars ?? defaultToolChars);
   }
 
   private async composeSystemPrompt(): Promise<string> {

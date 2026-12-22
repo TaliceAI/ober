@@ -103,7 +103,7 @@ describe("SessionLogger integration in AgentLoop", () => {
     expect(loop.logger).toBeDefined();
     const logPath = loop.logger!.filePath;
     expect(basename(logPath)).toMatch(/^ses_[a-zA-Z0-9_-]+\.log$/);
-    expect(logPath).toBe(join(projectDir, `${loop.memory.sessionId}.log`));
+    expect(logPath).toBe(join(projectDir, `${loop.session.sessionId}.log`));
 
     // Log file should NOT exist before exiting
     expect(existsSync(logPath)).toBe(false);
@@ -129,7 +129,7 @@ describe("SessionLogger integration in AgentLoop", () => {
 
     // Session start & single session end
     const sessionStart = entries.find((e) => e.event === "session:start");
-    expect(sessionStart?.data.sessionId).toBe(loop.memory.sessionId);
+    expect(sessionStart?.data.sessionId).toBe(loop.session.sessionId);
     expect(sessionStart?.data.provider).toBe("mock-ollama");
 
     const sessionEnds = entries.filter((e) => e.event === "session:end");

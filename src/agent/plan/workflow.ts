@@ -103,6 +103,12 @@ export class PlanWorkflowController {
       : this.setStatus("revision_pending");
   }
 
+  /** An approval given on an abandoned timeline does not carry over. */
+  resetAfterRewind(planExistsOnDisk: boolean): PlanApprovalStatus {
+    this.hadApprovedPlan = false;
+    return this.setStatus(planExistsOnDisk ? "pending_approval" : "none");
+  }
+
   canModifyPlanText(): boolean {
     return this._status !== "approved";
   }

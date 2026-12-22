@@ -1,13 +1,15 @@
 import {
+  createMessage,
   isContextOverflowError,
   isMemoryPressureError,
-  type ContextManager,
-  type PrepareContextResult,
+  summarize,
+  type PreparedRequest,
+  type SessionContext,
+  type SummaryRequest,
   type ToolDescriptorLike,
 } from "../context/index.ts";
 import type { LlmDebugLogger } from "../llm-debug-logger.ts";
 import type { SessionLogger } from "../logger.ts";
-import { createMessage, type AgentMemory } from "../memory.ts";
 import type {
   AgentEvent,
   AgentMessage,
@@ -20,11 +22,12 @@ export const DEFAULT_MAX_EMPTY_RESPONSE_RETRIES = 2;
 
 export interface ModelInvokerDeps {
   provider: () => ModelProvider;
-  context: () => ContextManager;
-  memory: AgentMemory;
+  session: SessionContext;
   logger?: SessionLogger;
   llmDebugLogger?: LlmDebugLogger;
   emit: (event: AgentEvent) => void;
+  /** Reports the cost of summary requests, which are not returned to the loop. */
+  onSummaryCost?: (usd: number) => void;
   maxCompactionRetries: number;
   maxEmptyResponseRetries?: number;
 }
@@ -44,6 +47,13 @@ export interface InvokeModelParams {
 const OVERFLOW_SHRINK_RATIO = 0.5;
 const TRUNCATION_SHRINK_RATIO = 0.55;
 const DEFAULT_THINKING_PREVIEW_CHARS = 96;
+
+const COMPACTION_EVENT_REASONS = {
+  budget: "threshold",
+  overflow: "overflow_retry",
+  pressure: "memory_pressure",
+  "model-change": "model_change",
+} as const satisfies Record<NonNullable<PreparedRequest["changed"]>, string>;
 
 /**
  * Extracts a compact single-line live preview from the latest non-empty line
@@ -80,8 +90,7 @@ export function extractThinkingPreview(
 /**
  * Calls the model with a context-budgeted request. Compacts proactively when
  * over threshold, retries with harder compaction on context overflow or
- * truncation (`doneReason: "length"`), retries with a temporary smaller view
- * (stored history untouched) when the server is short on memory, and retries transiently when a provider
+ * truncation (`doneReason: "length"`), and retries transiently when a provider
  * returns an empty `stop` response (e.g. after dropping a malformed or
  * undeclared tool call).
  */
@@ -104,25 +113,14 @@ export class ModelInvoker {
     let emptyRetries = 0;
     let memoryPressure = false;
     let transientRecoveryMessage: AgentMessage | undefined;
-    let committedPrepared: PrepareContextResult | undefined;
-    let prepared = this.deps.context().prepareRequest({
-      systemPrompt,
-      tools,
-      history: this.deps.memory.getMessages(),
-    });
+    let reportedPrepared: PreparedRequest | undefined;
+    await this.summarizeIfNeeded(params);
+    let prepared = this.deps.session.prepare({ systemPrompt, tools });
 
     while (true) {
-      if (prepared !== committedPrepared) {
-        this.commitCompaction(
-          step,
-          prepared,
-          memoryPressure
-            ? "memory_pressure"
-            : retries > 0
-              ? "overflow_retry"
-              : "threshold",
-        );
-        committedPrepared = prepared;
+      if (prepared !== reportedPrepared) {
+        this.reportCompaction(step, prepared);
+        reportedPrepared = prepared;
       }
 
       const requestMessages = transientRecoveryMessage
@@ -138,22 +136,23 @@ export class ModelInvoker {
         estimatedInputTokens: prepared.afterTokens,
         maxInputTokens: prepared.budget.maxInputTokens,
         contextWindow: prepared.budget.contextWindow,
-        compacted: prepared.compacted,
+        compacted: prepared.changed !== undefined,
+        mementoId: prepared.mementoId,
         ...(retries > 0 ? { compactionRetry: retries } : {}),
         ...(emptyRetries > 0 ? { emptyResponseRetry: emptyRetries } : {}),
         tools: tools.map((tool) => tool.name),
       });
 
       const buildContextSnapshot = () => ({
-        compacted: prepared.compacted,
-        historyCompacted: prepared.historyCompacted,
+        compacted: prepared.changed !== undefined,
+        mementoId: prepared.mementoId,
         beforeTokens: prepared.beforeTokens,
         afterTokens: prepared.afterTokens,
         rawEstimatedAfterTokens: prepared.rawEstimatedAfterTokens,
         messagesBefore: prepared.messagesBefore,
         messagesAfter: requestMessages.length,
         budget: prepared.budget,
-        systemPrompt: prepared.systemPrompt,
+        systemPrompt,
         tools,
         messages: requestMessages,
       });
@@ -163,7 +162,7 @@ export class ModelInvoker {
         response = await this.generate(
           provider,
           step,
-          prepared.systemPrompt,
+          systemPrompt,
           requestMessages,
           tools,
           signal,
@@ -189,8 +188,10 @@ export class ModelInvoker {
           overflow || outOfMemory
             ? this.prepareRetry(
                 retries,
+                prepared,
                 prepared.afterTokens,
                 OVERFLOW_SHRINK_RATIO,
+                memoryPressure || outOfMemory,
                 params,
               )
             : undefined;
@@ -213,12 +214,10 @@ export class ModelInvoker {
 
       const durationMs = Math.round(performance.now() - llmStart);
 
-      this.deps
-        .context()
-        .recordActualInputTokens(
-          prepared.rawEstimatedAfterTokens,
-          response.usage?.inputTokens,
-        );
+      this.deps.session.recordActualInputTokens(
+        prepared.rawEstimatedAfterTokens,
+        response.usage?.inputTokens,
+      );
 
       llmDebugLogger?.logLlmCall({
         turn,
@@ -258,8 +257,10 @@ export class ModelInvoker {
       if (truncated) {
         const retry = this.prepareRetry(
           retries,
+          prepared,
           response.usage?.inputTokens ?? prepared.afterTokens,
           TRUNCATION_SHRINK_RATIO,
+          memoryPressure,
           params,
         );
         if (retry) {
@@ -396,22 +397,66 @@ export class ModelInvoker {
     });
   }
 
-  /**
-   * Reports the compaction and persists compacted history, except under memory
-   * pressure: RAM can free up, so that smaller view lasts for one request only.
-   */
-  private commitCompaction(
-    step: number,
-    prepared: PrepareContextResult,
-    reason: Extract<AgentEvent, { type: "context:compacted" }>["reason"],
-  ): void {
-    if (!prepared.compacted) return;
-    if (prepared.historyCompacted && reason !== "memory_pressure") {
-      this.deps.memory.replaceMessages(prepared.history);
+  /** Summarizes older work first when shortening it would not be enough. */
+  private async summarizeIfNeeded(params: InvokeModelParams): Promise<void> {
+    const request = this.deps.session.pendingSummary(params);
+    if (!request) return;
+    try {
+      const text = await this.summarize(request, params.step, params.signal);
+      if (this.deps.session.addSummary(request, text)) return;
+      this.deps.logger?.warn("context:summary_rejected", {
+        step: params.step,
+        chars: text?.length ?? 0,
+      });
+    } catch (err) {
+      if (params.signal?.aborted) throw err;
+      this.deps.logger?.warn("context:summary_failed", {
+        step: params.step,
+        error: errorMessage(err),
+      });
     }
+    // Without a summary, `prepare` leaves out the oldest steps instead.
+  }
+
+  /** Runs a summary request against the active model. */
+  async summarize(
+    request: SummaryRequest,
+    step: number,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    const provider = this.deps.provider();
+    const start = performance.now();
+    this.deps.emit({
+      type: "activity",
+      step,
+      kind: "compacting",
+      label: "Summarizing earlier work",
+    });
+    return summarize(request, {
+      provider,
+      maxInputTokens: this.deps.session.getBudget().maxInputTokens,
+      signal,
+      onResponse: (response) => {
+        this.deps.logger?.info("context:summary", {
+          step,
+          provider: provider.name,
+          entries: request.entries.length,
+          durationMs: Math.round(performance.now() - start),
+          doneReason: response.doneReason,
+          text: response.text ?? "",
+          usage: response.usage,
+        });
+        this.deps.onSummaryCost?.(response.usage?.estimatedCostUsd ?? 0);
+      },
+    });
+  }
+
+  /** Reports a change in what the model sees. */
+  private reportCompaction(step: number, prepared: PreparedRequest): void {
+    if (!prepared.changed) return;
     const details = {
       step,
-      reason,
+      reason: COMPACTION_EVENT_REASONS[prepared.changed],
       beforeTokens: prepared.beforeTokens,
       afterTokens: prepared.afterTokens,
       contextWindow: prepared.budget.contextWindow,
@@ -419,7 +464,10 @@ export class ModelInvoker {
       messagesBefore: prepared.messagesBefore,
       messagesAfter: prepared.messagesAfter,
     };
-    this.deps.logger?.info("context:compacted", details);
+    this.deps.logger?.info("context:compacted", {
+      ...details,
+      mementoId: prepared.mementoId,
+    });
     this.deps.emit({ type: "context:compacted", ...details });
   }
 
@@ -429,20 +477,25 @@ export class ModelInvoker {
    */
   private prepareRetry(
     retries: number,
+    previous: PreparedRequest,
     currentTokens: number,
     shrinkRatio: number,
+    memoryPressure: boolean,
     params: InvokeModelParams,
-  ): { prepared: PrepareContextResult; targetTokens: number } | undefined {
+  ): { prepared: PreparedRequest; targetTokens: number } | undefined {
     if (retries >= this.deps.maxCompactionRetries) return undefined;
     const targetTokens = Math.max(128, Math.floor(currentTokens * shrinkRatio));
-    const prepared = this.deps.context().prepareRequest({
+    const prepared = this.deps.session.prepare({
       systemPrompt: params.systemPrompt,
       tools: params.tools,
-      history: this.deps.memory.getMessages(),
-      forceCompact: true,
-      targetTokensOverride: targetTokens,
+      retry: {
+        targetTokens,
+        reason: memoryPressure ? "pressure" : "overflow",
+      },
     });
-    return prepared.compacted && prepared.afterTokens < prepared.beforeTokens
+    // Raw estimates: calibration may have changed since the previous attempt.
+    return prepared.changed &&
+      prepared.rawEstimatedAfterTokens < previous.rawEstimatedAfterTokens
       ? { prepared, targetTokens }
       : undefined;
   }

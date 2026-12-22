@@ -325,7 +325,7 @@ describe("ModelSelectionService & AgentLoop runtime switching", () => {
 
     loop.setProvider(switched.service.provider);
     expect(loop.provider.name).toBe("vercel:openai/gpt-5");
-    expect(loop.context.getBudget().contextWindow).toBe(400_000);
+    expect(loop.session.getBudget().contextWindow).toBe(400_000);
 
     // Add media models
     await service.addMediaModel({

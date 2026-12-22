@@ -9,13 +9,11 @@ import {
   FFMPEG_PLUGIN_ID,
 } from "../plugins/index.ts";
 import { estimateToolsTokens } from "./context/estimate.ts";
-import {
-  buildSummaryMessage,
-  compactOldToolMessage,
-} from "./context/summary.ts";
+import { digestEntry } from "./context/compactors/digest.ts";
+import { trimMessages } from "./context/compactors/trim.ts";
 import { Guardrails } from "./guardrails/index.ts";
 import { AgentLoop } from "./loop.ts";
-import { createMessage } from "./memory.ts";
+import { createMessage, SessionContext } from "./context/index.ts";
 import { DISPOSE_TOOL_NAME, SEARCH_TOOL_NAME, ToolRegistry } from "./tools.ts";
 import { createCoreToolRegistry } from "./tools/index.ts";
 import type { AgentEvent, ModelProvider, ModelResponse } from "./types.ts";
@@ -141,7 +139,7 @@ describe("ToolWorkbench unit behavior", () => {
       { toolCallId: "tc_search_1", toolName: SEARCH_TOOL_NAME },
     );
 
-    const compacted = compactOldToolMessage(hugeSearchMsg);
+    const compacted = trimMessages([hugeSearchMsg], 360)[0]!;
     expect(compacted.content.length).toBeLessThan(hugeSearchMsg.content.length);
     const parsed = JSON.parse(compacted.content) as {
       compacted: boolean;
@@ -168,31 +166,30 @@ describe("ToolWorkbench unit behavior", () => {
       { toolCallId: "tc_dispose_1", toolName: DISPOSE_TOOL_NAME },
     );
 
-    const summary = buildSummaryMessage(
-      [
-        createMessage("user", "Build a video."),
-        createMessage("assistant", "", {
-          toolCalls: [
-            {
-              id: "tc_search_1",
-              name: SEARCH_TOOL_NAME,
-              args: { tools: ["generate_media"] },
-            },
-            {
-              id: "tc_dispose_1",
-              name: DISPOSE_TOOL_NAME,
-              args: { tools: ["list_files"] },
-            },
-          ],
-        }),
-        compacted,
-        disposeMsg,
-      ],
-      undefined,
-      2_000,
-    );
-    expect(summary.content).toContain("tool(search): loaded=[generate_media]");
-    expect(summary.content).toContain("tool(dispose): disposed=[list_files]");
+    const session = new SessionContext();
+    const [entry] = session.append([
+      createMessage("assistant", "", {
+        toolCalls: [
+          {
+            id: "tc_search_1",
+            name: SEARCH_TOOL_NAME,
+            args: { tools: ["generate_media"] },
+          },
+          {
+            id: "tc_dispose_1",
+            name: DISPOSE_TOOL_NAME,
+            args: { tools: ["list_files"] },
+          },
+        ],
+      }),
+      hugeSearchMsg,
+      disposeMsg,
+    ]);
+    expect(entry!.tags.has("noise")).toBe(true);
+    expect(digestEntry(entry!)).toEqual([
+      "- tool(search): loaded=[generate_media]",
+      "- tool(dispose): disposed=[list_files]",
+    ]);
   });
 });
 
@@ -797,7 +794,7 @@ describe("AgentLoop workbench integration", () => {
     expect(recoveryHintMessage).toContain("ask_question");
     expect(recoveryHintMessage).toContain('{"tools":["ask_question"]}');
     expect(
-      loop.memory
+      loop.session
         .getMessages()
         .some((m) => m.content.includes("previous response contained no text")),
     ).toBe(false);

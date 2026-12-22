@@ -17,7 +17,8 @@ export interface OpenAiCompatibleProviderConfig {
   baseUrl: string;
   /** Sent as a Bearer token when set. */
   apiKey?: string;
-  contextWindow: number;
+  /** Undefined when the server does not report one. */
+  contextWindow?: number;
   maxOutputTokens: number;
   temperature?: number;
   /** Human-readable provider name used in error messages. */
@@ -109,11 +110,12 @@ export function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, "");
 }
 
-/** Caps output tokens at half the context window (min 256). */
+/** Caps output tokens at half the context window (min 256), when it is known. */
 export function clampMaxOutputTokens(
-  contextWindow: number,
+  contextWindow: number | undefined,
   requested: number,
 ): number {
+  if (contextWindow === undefined) return requested;
   const maxAllowed = Math.max(256, Math.floor(contextWindow * 0.5));
   return Math.min(requested, maxAllowed);
 }
@@ -137,7 +139,7 @@ export class OpenAiCompatibleProvider implements ModelProvider {
   readonly name: string;
   readonly model: string;
   readonly baseUrl: string;
-  readonly contextWindow: number;
+  readonly contextWindow?: number;
   readonly maxOutputTokens: number;
   protected readonly apiKey: string;
   protected readonly label: string;

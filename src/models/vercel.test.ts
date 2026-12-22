@@ -276,6 +276,14 @@ describe("ModelSelectionService & AgentLoop runtime switching", () => {
   it("persists Vercel key, harness selection, and media models across restarts and switches AgentLoop provider live", async () => {
     const dir = await createTempDir();
 
+    const fetchVercelModelsFn = async () => ({
+      models: FALLBACK_VERCEL_MODELS.map((model) =>
+        model.id === "openai/gpt-5"
+          ? { ...model, contextWindow: 400_000 }
+          : model,
+      ),
+      source: "live" as const,
+    });
     const service = new ModelSelectionService({
       configDir: dir,
       env: {},
@@ -284,10 +292,7 @@ describe("ModelSelectionService & AgentLoop runtime switching", () => {
         latencyMs: 12,
         detail: "ok",
       }),
-      fetchVercelModelsFn: async () => ({
-        models: FALLBACK_VERCEL_MODELS,
-        source: "fallback",
-      }),
+      fetchVercelModelsFn,
     });
 
     await service.initialize();
@@ -335,8 +340,15 @@ describe("ModelSelectionService & AgentLoop runtime switching", () => {
     });
 
     // Re-open with a fresh instance pointing at the same configDir
-    const reloaded = new ModelSelectionService({ configDir: dir, env: {} });
+    const reloaded = new ModelSelectionService({
+      configDir: dir,
+      env: {},
+      fetchVercelModelsFn,
+    });
     const { state } = await reloaded.initialize();
+    // The real window is available without opening the Model modal.
+    const resolved = await reloaded.resolveContextWindow();
+    expect(resolved.provider.contextWindow).toBe(400_000);
     expect(state.vercelConfigured).toBe(true);
     expect(state.config.harnessModel).toEqual({
       provider: "vercel",

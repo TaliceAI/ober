@@ -142,7 +142,8 @@ describe("Ping provider", () => {
 
     const provider = new PingProvider({ model: "inkling-2-mini" });
     expect(provider.name).toBe("ping:inkling-2-mini");
-    expect(provider.contextWindow).toBe(32_768);
+    // Never guessed: undefined until the server reports it.
+    expect(provider.contextWindow).toBeUndefined();
 
     const response = await provider.generate({
       messages: [{ id: "m1", role: "user", content: "List", createdAt: 1 }],

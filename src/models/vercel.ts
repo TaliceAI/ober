@@ -9,7 +9,6 @@ import type { ModelServiceHealth } from "./types.ts";
 
 export { DEFAULT_VERCEL_GATEWAY_URL };
 
-export const DEFAULT_VERCEL_CONTEXT_WINDOW = 128_000;
 export const DEFAULT_VERCEL_MAX_OUTPUT_TOKENS = 16_384;
 
 export interface VercelGatewayProviderConfig {
@@ -73,6 +72,7 @@ interface RawVercelModelsResponse {
   }>;
 }
 
+/** Offline catalog. Token limits are omitted: they must come from the gateway. */
 export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
   // DeepSeek harness models
   {
@@ -80,8 +80,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "DeepSeek V4 Pro",
     ownedBy: "deepseek",
     type: "language",
-    contextWindow: 128_000,
-    maxTokens: 16_384,
     outputModalities: ["text"],
   },
   {
@@ -89,8 +87,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "DeepSeek V4 Flash",
     ownedBy: "deepseek",
     type: "language",
-    contextWindow: 128_000,
-    maxTokens: 16_384,
     outputModalities: ["text"],
   },
   {
@@ -98,8 +94,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "DeepSeek V3.2",
     ownedBy: "deepseek",
     type: "language",
-    contextWindow: 128_000,
-    maxTokens: 16_384,
     outputModalities: ["text"],
   },
   {
@@ -107,8 +101,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "DeepSeek R1",
     ownedBy: "deepseek",
     type: "language",
-    contextWindow: 128_000,
-    maxTokens: 16_384,
     outputModalities: ["text"],
   },
   // OpenAI GPT 5.x harness models
@@ -117,8 +109,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "GPT-5.5",
     ownedBy: "openai",
     type: "language",
-    contextWindow: 400_000,
-    maxTokens: 128_000,
     outputModalities: ["text"],
   },
   {
@@ -126,8 +116,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "GPT-5.4",
     ownedBy: "openai",
     type: "language",
-    contextWindow: 400_000,
-    maxTokens: 128_000,
     outputModalities: ["text"],
   },
   {
@@ -135,8 +123,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "GPT-5.4 Mini",
     ownedBy: "openai",
     type: "language",
-    contextWindow: 400_000,
-    maxTokens: 128_000,
     outputModalities: ["text"],
   },
   {
@@ -144,8 +130,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "GPT-5",
     ownedBy: "openai",
     type: "language",
-    contextWindow: 400_000,
-    maxTokens: 128_000,
     outputModalities: ["text"],
   },
   {
@@ -153,8 +137,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "GPT-5 Mini",
     ownedBy: "openai",
     type: "language",
-    contextWindow: 400_000,
-    maxTokens: 128_000,
     outputModalities: ["text"],
   },
   // Google Gemini harness models
@@ -163,8 +145,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "Gemini 4 Neon",
     ownedBy: "google",
     type: "language",
-    contextWindow: 1_000_000,
-    maxTokens: 65_536,
     outputModalities: ["text"],
   },
   {
@@ -172,8 +152,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "Gemini 3.7 Flash",
     ownedBy: "google",
     type: "language",
-    contextWindow: 1_000_000,
-    maxTokens: 65_536,
     outputModalities: ["text"],
   },
   {
@@ -181,8 +159,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "Gemini 2.5 Pro",
     ownedBy: "google",
     type: "language",
-    contextWindow: 1_000_000,
-    maxTokens: 65_536,
     outputModalities: ["text"],
   },
   {
@@ -190,8 +166,6 @@ export const FALLBACK_VERCEL_MODELS: VercelCatalogModel[] = [
     name: "Gemini 2.5 Flash",
     ownedBy: "google",
     type: "language",
-    contextWindow: 1_000_000,
-    maxTokens: 65_536,
     outputModalities: ["text"],
   },
   // Media generation fallback catalog (video, image, audio, transcription)
@@ -653,7 +627,7 @@ export class VercelGatewayProvider extends OpenAiCompatibleProvider {
         config.baseUrl ??
         process.env.AI_GATEWAY_BASE_URL ??
         DEFAULT_VERCEL_GATEWAY_URL,
-      contextWindow: config.contextWindow ?? DEFAULT_VERCEL_CONTEXT_WINDOW,
+      contextWindow: config.contextWindow,
       maxOutputTokens:
         config.maxOutputTokens ?? DEFAULT_VERCEL_MAX_OUTPUT_TOKENS,
       temperature: config.temperature,

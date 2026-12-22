@@ -18,7 +18,11 @@ import {
   createSelectedToolRegistry,
   type PluginManager,
 } from "../plugins/index.ts";
-import { OberHeader, type HeaderMenuAction } from "./components/header.ts";
+import {
+  formatModelLabel,
+  OberHeader,
+  type HeaderMenuAction,
+} from "./components/header.ts";
 import {
   AboutModal,
   HelpModal,
@@ -56,10 +60,6 @@ const BLURRED_INPUT_HINT =
   " Menu mode: m=Model · p=Plugins · a=About · h=Help · i/Enter: type ";
 const COPY_FEEDBACK_CLEAR_MS = 2_500;
 
-function formatModelLabel(service: ManagedModelService): string {
-  return service.provider.name;
-}
-
 export async function startTui(options?: StartTuiOptions): Promise<void> {
   const projectDir = resolve(
     options?.projectDir ??
@@ -94,6 +94,31 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   });
 
   const sessionId = agent.memory.sessionId;
+
+  let contextLookup: Promise<void> | null = null;
+
+  /** Hides the !CTX marker while the context window is still being looked up. */
+  const modelLabelOf = (service: ManagedModelService) =>
+    contextLookup ? service.provider.name : formatModelLabel(service.provider);
+
+  /** Looks up an unknown context window; concurrent callers share one lookup. */
+  const ensureContextWindow = (): Promise<void> => {
+    if (activeService.provider.contextWindow !== undefined) {
+      return Promise.resolve();
+    }
+    contextLookup ??= modelSelectionService
+      .resolveContextWindow()
+      .then((service) => {
+        if (isDestroyed || service.provider.contextWindow === undefined) return;
+        activeService = service;
+        agent.setProvider(service.provider);
+      })
+      .finally(() => {
+        contextLookup = null;
+        if (!isDestroyed) header.setModelLabel(modelLabelOf(activeService));
+      });
+    return contextLookup;
+  };
 
   let activeQuestion: QuestionWidget | null = null;
   let activeModal: ActiveModalController | null = null;
@@ -173,7 +198,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   // Top Header: Logo + Tagline + Clickable Menu Hint + Session Info + Project Dir
   const header = new OberHeader(renderer, {
     sessionId,
-    modelLabel: formatModelLabel(activeService),
+    modelLabel: modelLabelOf(activeService),
     projectDir,
     onMenuSelect: (action) => {
       openModal(action);
@@ -183,7 +208,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   const setStatus = (
     label: string,
     color: string,
-    subtitle = formatModelLabel(activeService),
+    subtitle = modelLabelOf(activeService),
   ) => {
     header.setStatus(label, color, subtitle);
   };
@@ -341,8 +366,8 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       const turnController = new AbortController();
       activeTurnController = turnController;
 
-      agent
-        .runTurn(value, { signal: turnController.signal })
+      ensureContextWindow()
+        .then(() => agent.runTurn(value, { signal: turnController.signal }))
         .catch(() => {
           // Error already emitted via agent.onEvent("error")
         })
@@ -376,14 +401,14 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     options?: { isStartup?: boolean },
   ) => {
     const seq = ++healthCheckSeq;
-    setStatus("CONNECTING", theme.warning, formatModelLabel(service));
+    setStatus("CONNECTING", theme.warning, modelLabelOf(service));
 
     modelSelectionService.manager
       .checkHealth(service.id)
       .then((health) => {
         if (isDestroyed || seq !== healthCheckSeq) return;
         if (health.ok) {
-          setStatus("READY", theme.success, formatModelLabel(service));
+          setStatus("READY", theme.success, modelLabelOf(activeService));
           const configHint =
             options?.isStartup &&
             (configInit.createdDir || configInit.createdConfig)
@@ -404,7 +429,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
               : `Switched harness model to ${service.provider.name} (${health.latencyMs}ms).`,
           );
         } else {
-          setStatus("OFFLINE", theme.error, formatModelLabel(service));
+          setStatus("OFFLINE", theme.error, modelLabelOf(activeService));
           appendMessage(
             "error",
             health.detail ?? `Unable to reach ${service.provider.name}`,
@@ -414,7 +439,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       })
       .catch((err) => {
         if (isDestroyed || seq !== healthCheckSeq) return;
-        setStatus("OFFLINE", theme.error, formatModelLabel(service));
+        setStatus("OFFLINE", theme.error, modelLabelOf(activeService));
         appendMessage(
           "error",
           err instanceof Error ? err.message : String(err),
@@ -462,7 +487,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         onHarnessModelChanged: (service) => {
           activeService = service;
           agent.setProvider(service.provider);
-          header.setModelLabel(formatModelLabel(service));
+          header.setModelLabel(modelLabelOf(service));
           runModelHealthCheck(service, { isStartup: false });
         },
       });
@@ -692,5 +717,6 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   renderer.start();
 
   // Run non-blocking health check on the configured harness model provider
+  void ensureContextWindow();
   runModelHealthCheck(activeService, { isStartup: true });
 }

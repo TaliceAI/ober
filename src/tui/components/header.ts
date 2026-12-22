@@ -9,7 +9,19 @@ import {
   TextRenderable,
   underline,
 } from "@opentui/core";
+import type { ModelProvider } from "../../agent/types.ts";
 import { theme } from "../theme.ts";
+
+/** Shown next to the model name when its context window is unknown. */
+export const UNKNOWN_CONTEXT_LABEL = "!CTX";
+
+export function formatModelLabel(
+  provider: Pick<ModelProvider, "name" | "contextWindow">,
+): string {
+  return provider.contextWindow === undefined
+    ? `${provider.name} ${UNKNOWN_CONTEXT_LABEL}`
+    : provider.name;
+}
 
 export type HeaderMenuAction = "model" | "plugins" | "about" | "help";
 

@@ -6,11 +6,23 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ## 2026-12-22
 
+### Added
+
+- **`!CTX` label**: shown next to the model name when the provider does not report a context window.
+- **Context and memory design (`docs/design/context-memento.md`)**: proposal for a Memento-based session ledger with tags and compression levels.
+
 ### Changed
+
+- **Context windows are never hardcoded**: removed the default windows of all providers and of `ContextManager`. Ollama's window now comes from `/api/show` (`OLLAMA_NUM_CTX` still overrides it). With an unknown window, OBER compacts only after the provider reports an overflow.
 
 - **Renamed Gaffer to OBER**: product name, TUI header/labels, system prompt, package name (`talice-ober`) and `Gaffer*` types (`OberConfig`, `OberAuth`, `OberPlugin`, `OberHeader`).
 - **Quit confirmation (`src/tui/modal/quit-modal.ts`)**: Ctrl+C now opens a dialog instead of quitting immediately; pressing Ctrl+C again quits and Esc cancels.
 - **Reorganized `src/tui/`**: files are grouped into `modal/`, `components/`, `layouts/` and `utils/`; the main/sidebar split moved from `app.ts` to `layouts/app-layout.ts`. No behavior change.
+
+### Fixed
+
+- **Wrong context window after launch**: the real window is now resolved at startup instead of only after opening the Model modal ([postmortem](postmortems/2026-12-22-memory-pressure-erased-history.md)).
+- **History lost when the model server runs low on memory**: such errors are no longer treated as context overflow, and the stored history stays intact ([postmortem](postmortems/2026-12-22-memory-pressure-erased-history.md)).
 
 ## 2026-12-17
 

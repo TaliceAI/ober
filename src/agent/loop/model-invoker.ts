@@ -1,5 +1,6 @@
 import {
   isContextOverflowError,
+  isMemoryPressureError,
   type ContextManager,
   type PrepareContextResult,
   type ToolDescriptorLike,
@@ -79,7 +80,8 @@ export function extractThinkingPreview(
 /**
  * Calls the model with a context-budgeted request. Compacts proactively when
  * over threshold, retries with harder compaction on context overflow or
- * truncation (`doneReason: "length"`), and retries transiently when a provider
+ * truncation (`doneReason: "length"`), retries with a temporary smaller view
+ * (stored history untouched) when the server is short on memory, and retries transiently when a provider
  * returns an empty `stop` response (e.g. after dropping a malformed or
  * undeclared tool call).
  */
@@ -100,6 +102,7 @@ export class ModelInvoker {
     const { logger, llmDebugLogger } = this.deps;
     let retries = 0;
     let emptyRetries = 0;
+    let memoryPressure = false;
     let transientRecoveryMessage: AgentMessage | undefined;
     let committedPrepared: PrepareContextResult | undefined;
     let prepared = this.deps.context().prepareRequest({
@@ -110,7 +113,15 @@ export class ModelInvoker {
 
     while (true) {
       if (prepared !== committedPrepared) {
-        this.commitCompaction(step, prepared, retries > 0);
+        this.commitCompaction(
+          step,
+          prepared,
+          memoryPressure
+            ? "memory_pressure"
+            : retries > 0
+              ? "overflow_retry"
+              : "threshold",
+        );
         committedPrepared = prepared;
       }
 
@@ -159,6 +170,7 @@ export class ModelInvoker {
         );
       } catch (err) {
         const overflow = isContextOverflowError(err);
+        const outOfMemory = isMemoryPressureError(err);
         llmDebugLogger?.logLlmCall({
           turn,
           step,
@@ -173,17 +185,22 @@ export class ModelInvoker {
           },
         });
 
-        const retry = overflow
-          ? this.prepareRetry(
-              retries,
-              prepared.afterTokens,
-              OVERFLOW_SHRINK_RATIO,
-              params,
-            )
-          : undefined;
+        const retry =
+          overflow || outOfMemory
+            ? this.prepareRetry(
+                retries,
+                prepared.afterTokens,
+                OVERFLOW_SHRINK_RATIO,
+                params,
+              )
+            : undefined;
         if (!retry) throw err;
         retries += 1;
-        logger?.warn("context:overflow_retry", {
+        memoryPressure ||= outOfMemory;
+        const retryEvent = outOfMemory
+          ? "context:memory_pressure_retry"
+          : "context:overflow_retry";
+        logger?.warn(retryEvent, {
           step,
           retry: retries,
           estimatedInputTokens: prepared.afterTokens,
@@ -379,19 +396,22 @@ export class ModelInvoker {
     });
   }
 
-  /** Persists compacted history and reports the compaction. */
+  /**
+   * Reports the compaction and persists compacted history, except under memory
+   * pressure: RAM can free up, so that smaller view lasts for one request only.
+   */
   private commitCompaction(
     step: number,
     prepared: PrepareContextResult,
-    isRetry: boolean,
+    reason: Extract<AgentEvent, { type: "context:compacted" }>["reason"],
   ): void {
     if (!prepared.compacted) return;
-    if (prepared.historyCompacted) {
+    if (prepared.historyCompacted && reason !== "memory_pressure") {
       this.deps.memory.replaceMessages(prepared.history);
     }
     const details = {
       step,
-      reason: isRetry ? ("overflow_retry" as const) : ("threshold" as const),
+      reason,
       beforeTokens: prepared.beforeTokens,
       afterTokens: prepared.afterTokens,
       contextWindow: prepared.budget.contextWindow,

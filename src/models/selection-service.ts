@@ -21,6 +21,7 @@ import { ModelManager } from "./manager.ts";
 import {
   DEFAULT_OLLAMA_THINK,
   discoverOllama,
+  fetchOllamaContextWindow,
   OllamaProvider,
   type OllamaDiscoveryResult,
 } from "./ollama.ts";
@@ -75,6 +76,7 @@ export interface ModelSelectionServiceOptions extends ConfigStoreOptions {
   store?: ConfigStore;
   manager?: ModelManager;
   discoverOllamaFn?: typeof discoverOllama;
+  fetchOllamaContextWindowFn?: typeof fetchOllamaContextWindow;
   discoverPingFn?: typeof discoverPing;
   discoverOmlxFn?: typeof discoverOmlx;
   fetchVercelModelsFn?: typeof fetchVercelModels;
@@ -86,6 +88,7 @@ export class ModelSelectionService {
   readonly manager: ModelManager;
 
   private readonly discoverOllamaFn: typeof discoverOllama;
+  private readonly fetchOllamaContextWindowFn: typeof fetchOllamaContextWindow;
   private readonly discoverPingFn: typeof discoverPing;
   private readonly discoverOmlxFn: typeof discoverOmlx;
   private readonly fetchVercelModelsFn: typeof fetchVercelModels;
@@ -97,11 +100,14 @@ export class ModelSelectionService {
   private cachedCatalog: VercelCatalogModel[] = [];
   private cachedPingModels: PingModelInfo[] = [];
   private cachedOmlxModels: OmlxModelInfo[] = [];
+  private readonly ollamaContextWindows = new Map<string, number>();
 
   constructor(options?: ModelSelectionServiceOptions) {
     this.store = options?.store ?? new ConfigStore(options);
     this.manager = options?.manager ?? new ModelManager();
     this.discoverOllamaFn = options?.discoverOllamaFn ?? discoverOllama;
+    this.fetchOllamaContextWindowFn =
+      options?.fetchOllamaContextWindowFn ?? fetchOllamaContextWindow;
     this.discoverPingFn = options?.discoverPingFn ?? discoverPing;
     this.discoverOmlxFn = options?.discoverOmlxFn ?? discoverOmlx;
     this.fetchVercelModelsFn =
@@ -121,6 +127,38 @@ export class ModelSelectionService {
     this.auth = init.auth;
     this.syncActiveService();
     return { init, state: this.getState() };
+  }
+
+  /**
+   * Asks the active provider for its model's context window if it is not known
+   * yet. When the provider is unreachable or reports nothing, the window stays
+   * undefined; call again later to retry. `initialize()` does not call this, so
+   * a slow network never delays startup.
+   */
+  async resolveContextWindow(): Promise<ManagedModelService> {
+    if (this.activeService.provider.contextWindow !== undefined) {
+      return this.activeService;
+    }
+    const { provider, model } = this.config.harnessModel;
+    try {
+      if (provider === "vercel") {
+        await this.loadVercelCatalog();
+      } else if (provider === "ping") {
+        await this.discoverLocalPing();
+      } else if (provider === "omlx") {
+        await this.discoverLocalOmlx();
+      } else {
+        const contextWindow = await this.fetchOllamaContextWindowFn({
+          model,
+          baseUrl: this.config.providers.ollama.baseUrl,
+        });
+        if (contextWindow) this.ollamaContextWindows.set(model, contextWindow);
+      }
+    } catch {
+      // Unknown window: the provider health check reports connection problems.
+    }
+    this.syncActiveService();
+    return this.activeService;
   }
 
   getState(): ModelSelectionState {
@@ -310,6 +348,7 @@ export class ModelSelectionService {
       model,
     });
     this.syncActiveService();
+    await this.resolveContextWindow();
 
     return {
       state: this.getState(),
@@ -443,6 +482,7 @@ export class ModelSelectionService {
       model,
       baseUrl: this.config.providers.ollama.baseUrl,
       think: DEFAULT_OLLAMA_THINK,
+      contextWindow: this.ollamaContextWindows.get(model),
     });
 
     const service: ManagedModelService = {

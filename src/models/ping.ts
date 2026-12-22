@@ -8,7 +8,6 @@ import type { ModelServiceHealth } from "./types.ts";
 
 /** Ping: local LLM server with an OpenAI-compatible API. */
 export const DEFAULT_PING_BASE_URL = "http://127.0.0.1:7464/v1";
-export const DEFAULT_PING_CONTEXT_WINDOW = 32_768;
 export const DEFAULT_PING_MAX_OUTPUT_TOKENS = 8_192;
 
 export interface PingProviderConfig {
@@ -129,7 +128,7 @@ export class PingProvider extends OpenAiCompatibleProvider {
     super({
       model: config.model,
       baseUrl: resolvePingBaseUrl(config.baseUrl),
-      contextWindow: config.contextWindow ?? DEFAULT_PING_CONTEXT_WINDOW,
+      contextWindow: config.contextWindow,
       maxOutputTokens: config.maxOutputTokens ?? DEFAULT_PING_MAX_OUTPUT_TOKENS,
       temperature: config.temperature,
       label: "Ping",

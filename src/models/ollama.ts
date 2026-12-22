@@ -8,7 +8,6 @@ import type { ModelServiceHealth } from "./types.ts";
 
 export const DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434";
 export const DEFAULT_OLLAMA_MODEL = "ornith-1.5:9b";
-export const DEFAULT_OLLAMA_NUM_CTX = 32_768;
 export const DEFAULT_OLLAMA_MAX_OUTPUT_TOKENS = 8_192;
 export type OllamaThinkingLevel = boolean | "low" | "medium" | "high";
 export const DEFAULT_OLLAMA_THINK: OllamaThinkingLevel = "low";
@@ -18,11 +17,18 @@ export interface OllamaProviderConfig {
   baseUrl?: string;
   temperature?: number;
   think?: OllamaThinkingLevel;
+  /** Overrides the reported context window. */
   numCtx?: number;
+  /** Context window reported by Ollama for this model. */
+  contextWindow?: number;
   maxOutputTokens?: number;
 }
 
-function resolveNumCtx(configured?: number): number {
+/** Explicit override first, then the window the model reports; never a guess. */
+function resolveNumCtx(
+  configured?: number,
+  reported?: number,
+): number | undefined {
   if (
     typeof configured === "number" &&
     Number.isFinite(configured) &&
@@ -36,11 +42,17 @@ function resolveNumCtx(configured?: number): number {
   if (Number.isFinite(fromEnv) && fromEnv > 0) {
     return fromEnv;
   }
-  return DEFAULT_OLLAMA_NUM_CTX;
+  return reported;
 }
 
-function resolveMaxOutputTokens(numCtx: number, configured?: number): number {
-  const maxAllowed = Math.max(256, Math.floor(numCtx * 0.5));
+function resolveMaxOutputTokens(
+  numCtx: number | undefined,
+  configured?: number,
+): number {
+  const maxAllowed =
+    numCtx === undefined
+      ? Number.POSITIVE_INFINITY
+      : Math.max(256, Math.floor(numCtx * 0.5));
   if (
     typeof configured === "number" &&
     Number.isFinite(configured) &&
@@ -224,12 +236,50 @@ export async function discoverOllama(options?: {
   }
 }
 
+interface OllamaShowResponse {
+  /** Modelfile parameters, one `name value` pair per line. */
+  parameters?: string;
+  model_info?: Record<string, unknown>;
+}
+
+/**
+ * Asks Ollama for a model's context window: the Modelfile's `num_ctx` if set,
+ * otherwise the model's own `<architecture>.context_length`.
+ */
+export async function fetchOllamaContextWindow(options: {
+  model: string;
+  baseUrl: string;
+  timeoutMs?: number;
+}): Promise<number | undefined> {
+  const response = await fetch(
+    `${options.baseUrl.replace(/\/+$/, "")}/api/show`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: options.model }),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 2500),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Ollama /api/show failed (${response.status})`);
+  }
+  const data = (await response.json()) as OllamaShowResponse;
+
+  const configured = data.parameters?.match(/^\s*num_ctx\s+(\d+)\s*$/m)?.[1];
+  if (configured && Number(configured) > 0) return Number(configured);
+
+  const info = data.model_info ?? {};
+  const reported =
+    info[`${String(info["general.architecture"])}.context_length`];
+  return typeof reported === "number" && reported > 0 ? reported : undefined;
+}
+
 export class OllamaProvider implements ModelProvider {
   readonly name: string;
   readonly model: string;
   readonly baseUrl: string;
-  readonly numCtx: number;
-  readonly contextWindow: number;
+  readonly numCtx?: number;
+  readonly contextWindow?: number;
   readonly maxOutputTokens: number;
   private readonly temperature?: number;
   private readonly think: OllamaThinkingLevel;
@@ -239,7 +289,7 @@ export class OllamaProvider implements ModelProvider {
     const rawHost =
       config?.baseUrl ?? process.env.OLLAMA_HOST ?? DEFAULT_OLLAMA_HOST;
     this.baseUrl = rawHost.replace(/\/+$/, "");
-    this.numCtx = resolveNumCtx(config?.numCtx);
+    this.numCtx = resolveNumCtx(config?.numCtx, config?.contextWindow);
     this.contextWindow = this.numCtx;
     this.maxOutputTokens = resolveMaxOutputTokens(
       this.numCtx,
@@ -299,7 +349,7 @@ export class OllamaProvider implements ModelProvider {
     );
 
     const options: Record<string, unknown> = {
-      num_ctx: this.numCtx,
+      ...(this.numCtx !== undefined ? { num_ctx: this.numCtx } : {}),
       num_predict: this.maxOutputTokens,
       ...(this.temperature !== undefined
         ? { temperature: this.temperature }

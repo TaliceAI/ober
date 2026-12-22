@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   DEFAULT_OLLAMA_MAX_OUTPUT_TOKENS,
-  DEFAULT_OLLAMA_NUM_CTX,
+  fetchOllamaContextWindow,
   OllamaProvider,
 } from "./ollama.ts";
+import { ModelSelectionService } from "./selection-service.ts";
 
 const originalFetch = globalThis.fetch;
 const originalEnvNumCtx = process.env.OLLAMA_NUM_CTX;
@@ -46,7 +50,7 @@ function mockFetch(
 }
 
 describe("OllamaProvider", () => {
-  it("passes options.num_ctx and options.num_predict by default and respects env / config overrides", async () => {
+  it("sends the reported window as options.num_ctx, omits it when unknown, and respects env / config overrides", async () => {
     delete process.env.OLLAMA_NUM_CTX;
     delete process.env.OLLAMA_NUM_PREDICT;
     let capturedBody: Record<string, unknown> | undefined;
@@ -65,9 +69,12 @@ describe("OllamaProvider", () => {
       );
     });
 
-    const defaultProvider = new OllamaProvider({ temperature: 0.4 });
-    expect(defaultProvider.numCtx).toBe(DEFAULT_OLLAMA_NUM_CTX);
-    expect(defaultProvider.contextWindow).toBe(DEFAULT_OLLAMA_NUM_CTX);
+    const defaultProvider = new OllamaProvider({
+      temperature: 0.4,
+      contextWindow: 40_960,
+    });
+    expect(defaultProvider.numCtx).toBe(40_960);
+    expect(defaultProvider.contextWindow).toBe(40_960);
     expect(defaultProvider.maxOutputTokens).toBe(
       DEFAULT_OLLAMA_MAX_OUTPUT_TOKENS,
     );
@@ -79,9 +86,20 @@ describe("OllamaProvider", () => {
     });
 
     expect(capturedBody?.options).toEqual({
-      num_ctx: DEFAULT_OLLAMA_NUM_CTX,
+      num_ctx: 40_960,
       num_predict: DEFAULT_OLLAMA_MAX_OUTPUT_TOKENS,
       temperature: 0.4,
+    });
+
+    const unknownProvider = new OllamaProvider();
+    expect(unknownProvider.contextWindow).toBeUndefined();
+    await unknownProvider.generate({
+      messages: [{ id: "m1", role: "user", content: "hi", createdAt: 1 }],
+      systemPrompt: "sys",
+      tools: [],
+    });
+    expect(capturedBody?.options).toEqual({
+      num_predict: DEFAULT_OLLAMA_MAX_OUTPUT_TOKENS,
     });
 
     process.env.OLLAMA_NUM_CTX = "65536";
@@ -199,5 +217,55 @@ describe("OllamaProvider", () => {
         onToken: () => {},
       }),
     ).rejects.toThrow("Ollama /api/chat stream error: context window exceeded");
+  });
+});
+
+describe("Ollama context window discovery", () => {
+  const showBody = (parameters?: string) => ({
+    parameters,
+    model_info: {
+      "general.architecture": "qwen35",
+      "qwen35.context_length": 262144,
+      "qwen35.embedding_length": 4096,
+    },
+  });
+
+  it("reads the model's context_length and prefers a Modelfile num_ctx", async () => {
+    let body: Record<string, unknown> = showBody();
+    mockFetch(async () => Response.json(body));
+    const query = () =>
+      fetchOllamaContextWindow({ model: "m", baseUrl: "http://ollama" });
+
+    expect(await query()).toBe(262144);
+    body = showBody('temperature    0.7\nnum_ctx    16384\nstop    "x"');
+    expect(await query()).toBe(16384);
+    body = {};
+    expect(await query()).toBeUndefined();
+  });
+
+  it("stays unknown while the server is down and resolves on a later retry", async () => {
+    delete process.env.OLLAMA_NUM_CTX;
+    const configDir = await mkdtemp(join(tmpdir(), "talice-ober-ollama-test-"));
+    try {
+      let online = false;
+      const service = new ModelSelectionService({
+        configDir,
+        env: {},
+        fetchOllamaContextWindowFn: async () => {
+          if (!online) throw new Error("Connection refused");
+          return 131072;
+        },
+      });
+      await service.initialize();
+      const offline = await service.resolveContextWindow();
+      expect(offline.provider.contextWindow).toBeUndefined();
+
+      online = true;
+      const resolved = await service.resolveContextWindow();
+      expect(resolved.provider.contextWindow).toBe(131072);
+      expect(service.getState().activeService).toBe(resolved);
+    } finally {
+      await rm(configDir, { recursive: true, force: true });
+    }
   });
 });

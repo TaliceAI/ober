@@ -945,6 +945,50 @@ describe("AgentLoop multi-step tool execution", () => {
     ).toBe(true);
   });
 
+  it("keeps stored history when it shortens a request for server memory pressure", async () => {
+    const projectDir = await createTempDir("talice-ober-mem-pressure-proj-");
+    const events: AgentEvent[] = [];
+    const sentChars: number[] = [];
+    const provider: ModelProvider = {
+      name: "low-memory-provider",
+      contextWindow: 262_144,
+      async generate(input): Promise<ModelResponse> {
+        sentChars.push(
+          input.messages.reduce((sum, m) => sum + m.content.length, 0),
+        );
+        if (sentChars.length === 1) {
+          throw new Error(
+            "oMLX prefill memory guard rejected this prompt; reduce context length (prefill_memory_exceeded)",
+          );
+        }
+        return { text: "ok", done: true, doneReason: "stop" };
+      },
+    };
+
+    const loop = new AgentLoop({ provider, projectDir, logger: false });
+    loop.onEvent((event) => events.push(event));
+    for (let i = 0; i < 10; i += 1) {
+      loop.memory.addMessage(
+        i % 2 === 0 ? "user" : "assistant",
+        `${i} ${"x".repeat(3_000)}`,
+      );
+    }
+    const before = loop.memory.getMessages();
+
+    expect((await loop.runTurn("Continue the video.")).ok).toBe(true);
+    expect(sentChars[1]!).toBeLessThan(sentChars[0]!);
+    expect(
+      events.some(
+        (e) => e.type === "context:compacted" && e.reason === "memory_pressure",
+      ),
+    ).toBe(true);
+    expect(loop.memory.getMessages().slice(0, before.length)).toEqual(before);
+
+    // The next turn sends the full history again.
+    await loop.runTurn("And now the audio.");
+    expect(sentChars[2]!).toBeGreaterThan(sentChars[0]!);
+  });
+
   it("derives contextWindow and reserveOutputTokens solely from provider", async () => {
     const projectDir = await createTempDir("talice-ober-sot-proj-");
     const provider: ModelProvider = {

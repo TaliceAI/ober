@@ -41,7 +41,7 @@ export interface ModelResponse {
 
 export interface ModelProvider {
   name: string;
-  /** Maximum total context window (input + output tokens) supported by the model/provider. */
+  /** Total context window (input + output tokens) reported for the loaded model; undefined if unknown. */
   contextWindow?: number;
   /** Maximum output tokens allowed per generation step. */
   maxOutputTokens?: number;
@@ -135,10 +135,11 @@ export type AgentEvent =
   | {
       type: "context:compacted";
       step: number;
-      reason: "threshold" | "overflow_retry";
+      reason: "threshold" | "overflow_retry" | "memory_pressure";
       beforeTokens: number;
       afterTokens: number;
-      contextWindow: number;
+      /** Null when the provider does not report one. */
+      contextWindow: number | null;
       maxInputTokens: number;
       messagesBefore: number;
       messagesAfter: number;

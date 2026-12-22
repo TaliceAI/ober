@@ -261,7 +261,8 @@ describe("oMLX provider", () => {
     });
     expect(provider.name).toBe("omlx:Qwen3-8B-4bit");
     expect(provider.baseUrl).toBe(DEFAULT_OMLX_BASE_URL);
-    expect(provider.contextWindow).toBe(32_768);
+    // Never guessed: undefined until the server reports it.
+    expect(provider.contextWindow).toBeUndefined();
 
     const streamed: string[] = [];
     const thinkingStream: string[] = [];

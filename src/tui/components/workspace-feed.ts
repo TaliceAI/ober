@@ -347,9 +347,18 @@ export class WorkspaceFeedController {
       case "context:compacted":
         this.clearLoading();
         this.resetStream();
+        if (event.reason === "memory_pressure") {
+          this.appendMessage(
+            "system",
+            "The model server is low on memory. Retrying this step with a shorter context; the session history is kept.",
+            "Context",
+          );
+          this.showLoading("Retrying with a shorter context");
+          break;
+        }
         this.appendMessage(
           "system",
-          `Compacted context (~${event.beforeTokens} -> ~${event.afterTokens} tokens / ${event.contextWindow} window, ${event.messagesBefore} -> ${event.messagesAfter} msgs).`,
+          `Compacted context (~${event.beforeTokens} -> ~${event.afterTokens} tokens / ${event.contextWindow ?? "unknown"} window, ${event.messagesBefore} -> ${event.messagesAfter} msgs).`,
           "Context",
         );
         this.showLoading(

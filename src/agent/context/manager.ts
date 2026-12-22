@@ -17,7 +17,6 @@ import {
 } from "./summary.ts";
 import { truncateHeadTail } from "./truncate.ts";
 
-export const DEFAULT_CONTEXT_WINDOW = 32_768;
 export const DEFAULT_MAX_OUTPUT_TOKENS = 8_192;
 export const DEFAULT_COMPACTION_TRIGGER_RATIO = 0.75;
 export const DEFAULT_COMPACTION_TARGET_RATIO = 0.45;
@@ -42,8 +41,9 @@ export interface ContextManagerConfig extends ContextPolicy {
   reserveOutputTokens?: number;
 }
 
+/** With an unknown window, `contextWindow` is null and token limits are infinite. */
 export interface ContextBudget {
-  contextWindow: number;
+  contextWindow: number | null;
   reserveOutputTokens: number;
   safetyMarginTokens: number;
   maxInputTokens: number;
@@ -86,7 +86,7 @@ interface CompactionPass {
 }
 
 export class ContextManager {
-  private readonly contextWindow: number;
+  private readonly contextWindow?: number;
   private readonly configuredReserveOutputTokens?: number;
   private readonly safetyMarginRatio: number;
   private readonly compactionTriggerRatio: number;
@@ -96,10 +96,10 @@ export class ContextManager {
   private tokenScale = 1.0;
 
   constructor(config?: ContextManagerConfig) {
-    this.contextWindow = Math.max(
-      256,
-      Math.floor(config?.contextWindow ?? DEFAULT_CONTEXT_WINDOW),
-    );
+    this.contextWindow =
+      config?.contextWindow === undefined
+        ? undefined
+        : Math.max(256, Math.floor(config.contextWindow));
     this.configuredReserveOutputTokens = config?.reserveOutputTokens;
     this.safetyMarginRatio = clamp(
       config?.safetyMarginRatio ?? DEFAULT_SAFETY_MARGIN_RATIO,
@@ -132,6 +132,18 @@ export class ContextManager {
   }
 
   getBudget(): ContextBudget {
+    if (this.contextWindow === undefined) {
+      // No proactive compaction; overflow and truncation retries still apply.
+      return {
+        contextWindow: null,
+        reserveOutputTokens: this.configuredReserveOutputTokens ?? 0,
+        safetyMarginTokens: 0,
+        maxInputTokens: Number.POSITIVE_INFINITY,
+        compactionTriggerTokens: Number.POSITIVE_INFINITY,
+        compactionTargetTokens: Number.POSITIVE_INFINITY,
+      };
+    }
+
     const maxReserve = Math.floor(this.contextWindow * 0.5);
     const defaultReserve = Math.min(
       DEFAULT_MAX_OUTPUT_TOKENS,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   ContextManager,
   isContextOverflowError,
+  isMemoryPressureError,
   sanitizeMessageSequence,
   serializeToolResult,
 } from "./context/index.ts";
@@ -460,6 +461,41 @@ describe("serializeToolResult and overflow detection", () => {
     expect(parsed.outputPreview).toContain("START-");
     expect(parsed.outputPreview).toContain("-END");
     expect(parsed.outputPreview).toContain("[truncated");
+  });
+
+  it("does not compact proactively when the context window is unknown", () => {
+    const manager = new ContextManager();
+    const history = Array.from({ length: 40 }, (_, i) => ({
+      id: `m${i}`,
+      role: "user" as const,
+      content: `${i} ${"x".repeat(20_000)}`,
+      createdAt: i,
+    }));
+    const input = { systemPrompt: "sys", tools: [], history };
+
+    expect(manager.getBudget().contextWindow).toBeNull();
+    expect(manager.prepareRequest(input).compacted).toBe(false);
+
+    // A provider overflow can still force it.
+    const forced = manager.prepareRequest({
+      ...input,
+      forceCompact: true,
+      targetTokensOverride: 5_000,
+    });
+    expect(forced.compacted).toBe(true);
+    expect(forced.afterTokens).toBeLessThanOrEqual(5_000);
+  });
+
+  it("tells server memory pressure apart from context overflow", () => {
+    // Real oMLX message: it mentions "context length" but is about RAM.
+    const err = new Error(
+      "oMLX prefill memory guard rejected this prompt: raise memory_guard_tier, or reduce context length. code: prefill_memory_exceeded",
+    );
+    expect(isMemoryPressureError(err)).toBe(true);
+    expect(isContextOverflowError(err)).toBe(false);
+    expect(isMemoryPressureError(new Error("context window exceeded"))).toBe(
+      false,
+    );
   });
 
   it("detects provider context-overflow error messages", () => {

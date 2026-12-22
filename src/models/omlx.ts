@@ -8,7 +8,6 @@ import type { ModelServiceHealth } from "./types.ts";
 
 /** oMLX: local Apple Silicon MLX inference server with an OpenAI-compatible API. */
 export const DEFAULT_OMLX_BASE_URL = "http://127.0.0.1:8000/v1";
-export const DEFAULT_OMLX_CONTEXT_WINDOW = 32_768;
 export const DEFAULT_OMLX_MAX_OUTPUT_TOKENS = 8_192;
 
 const OMLX_TEXT_MODEL_TYPES = new Set([
@@ -291,7 +290,7 @@ export class OmlxProvider extends OpenAiCompatibleProvider {
       model: config.model,
       baseUrl: resolveOmlxBaseUrl(config.baseUrl),
       apiKey: resolveOmlxApiKey(config.apiKey),
-      contextWindow: config.contextWindow ?? DEFAULT_OMLX_CONTEXT_WINDOW,
+      contextWindow: config.contextWindow,
       maxOutputTokens: config.maxOutputTokens ?? DEFAULT_OMLX_MAX_OUTPUT_TOKENS,
       temperature: config.temperature,
       label: "oMLX",

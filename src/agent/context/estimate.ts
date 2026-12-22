@@ -7,11 +7,13 @@ export interface ToolDescriptorLike {
   parameters?: Record<string, unknown>;
 }
 
+/** Conservative ratio for mixed prose, code and JSON. */
+export const CHARS_PER_TOKEN = 3;
 const PER_MESSAGE_OVERHEAD_TOKENS = 8;
 const BASE_REQUEST_OVERHEAD_TOKENS = 32;
 
 /**
- * Messages are treated as immutable (compaction always creates copies), so a
+ * Messages are immutable (compaction always creates copies), so a
  * per-object cache is safe and avoids re-stringifying tool calls repeatedly.
  */
 const messageTokenCache = new WeakMap<AgentMessage, number>();
@@ -19,7 +21,7 @@ const messageTokenCache = new WeakMap<AgentMessage, number>();
 /** Simple, conservative token estimator for mixed prose and structured text. */
 export function estimateTextTokens(text: string): number {
   if (!text) return 0;
-  return Math.ceil(text.length / 3);
+  return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
 export function estimateMessageTokens(message: AgentMessage): number {
@@ -41,7 +43,9 @@ export function estimateMessageTokens(message: AgentMessage): number {
   return tokens;
 }
 
-export function estimateMessagesTokens(messages: AgentMessage[]): number {
+export function estimateMessagesTokens(
+  messages: readonly AgentMessage[],
+): number {
   let total = 0;
   for (const message of messages) total += estimateMessageTokens(message);
   return total;
@@ -61,16 +65,5 @@ export function estimateOverheadTokensRaw(
     BASE_REQUEST_OVERHEAD_TOKENS +
     estimateTextTokens(systemPrompt) +
     estimateToolsTokens(tools)
-  );
-}
-
-export function estimateRequestTokensRaw(input: {
-  systemPrompt: string;
-  tools: ToolDescriptorLike[];
-  messages: AgentMessage[];
-}): number {
-  return (
-    estimateOverheadTokensRaw(input.systemPrompt, input.tools) +
-    estimateMessagesTokens(input.messages)
   );
 }

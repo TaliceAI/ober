@@ -1,5 +1,4 @@
-import type { ToolResult } from "../types.ts";
-import { errorMessage, safeJsonStringify } from "../util.ts";
+import { errorMessage, parseJsonObject, safeJsonStringify } from "../util.ts";
 
 /** Keeps the head and tail of `text`, joined by a marker, within `maxChars`. */
 export function truncateHeadTail(text: string, maxChars: number): string {
@@ -14,27 +13,29 @@ export function truncateHeadTail(text: string, maxChars: number): string {
   return `${text.slice(0, head)}${marker}${text.slice(-tail)}`;
 }
 
-/** Generic size-bounded JSON serialization for passing a tool result to the model. */
-export function serializeToolResult(
-  result: ToolResult,
-  maxChars: number,
-): string {
-  const serialized = safeJsonStringify(result);
-  if (serialized.length <= maxChars) {
-    return serialized;
-  }
+/**
+ * Bounds a serialized tool result while keeping its status fields and the head
+ * and tail of its content.
+ */
+export function capToolContent(serialized: string, maxChars: number): string {
+  if (serialized.length <= maxChars) return serialized;
 
+  const result = parseJsonObject(serialized) ?? {};
   const previewBudget = Math.max(256, maxChars - 256);
   const headChars = Math.floor(previewBudget * 0.7);
   const tailChars = previewBudget - headChars;
   const omittedChars = serialized.length - headChars - tailChars;
+  if (omittedChars <= 0) return serialized;
 
   return safeJsonStringify({
     toolCallId: result.toolCallId,
     name: result.name,
     ok: result.ok,
     durationMs: result.durationMs,
-    error: result.error,
+    error:
+      typeof result.error === "string"
+        ? truncateHeadTail(result.error, previewBudget)
+        : result.error,
     truncated: true,
     originalChars: serialized.length,
     outputPreview: `${serialized.slice(0, headChars)}\n... [truncated ${omittedChars} chars] ...\n${serialized.slice(-tailChars)}`,

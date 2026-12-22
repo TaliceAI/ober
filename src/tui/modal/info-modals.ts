@@ -278,6 +278,16 @@ export class HelpModal implements ActiveModalController {
       ["Ctrl+C twice", "Quit OBER and flush the session log (Esc cancels)"],
     ]);
 
+    addSection("Session Commands", [
+      ["/compact", "Summarize the session so far to free up context"],
+      [
+        "/compact <tag>",
+        "Shorten matching steps to one line, e.g. /compact run_command",
+      ],
+      ["/rewind", "Return to an earlier message (files are not reverted)"],
+      ["--resume [id]", "Start OBER with this flag to continue a session"],
+    ]);
+
     addSection("Plugins Modal", [
       ["Tab", "Switch between Plugins list (left) and Tool Selection (right)"],
       ["↑ / ↓", "Navigate plugins or individual tools inside a plugin"],

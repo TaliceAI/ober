@@ -8,7 +8,13 @@ import {
   type CliRenderer,
   type KeyEvent,
 } from "@opentui/core";
-import { AgentLoop } from "../agent/index.ts";
+import {
+  AgentLoop,
+  SessionStore,
+  type QuestionAnswer,
+  type QuestionRequest,
+} from "../agent/index.ts";
+import type { SessionContext } from "../agent/context/index.ts";
 import {
   ModelSelectionService,
   type ManagedModelService,
@@ -45,6 +51,7 @@ import {
 } from "./utils/selection-clipboard.ts";
 import { createAppLayout } from "./layouts/app-layout.ts";
 import { theme } from "./theme.ts";
+import { parseChatCommand, type ChatCommand } from "./utils/commands.ts";
 import { WorkspaceFeedController } from "./components/workspace-feed.ts";
 
 export interface StartTuiOptions {
@@ -52,6 +59,8 @@ export interface StartTuiOptions {
   configDir?: string;
   modelSelectionService?: ModelSelectionService;
   pluginManager?: PluginManager;
+  /** `true` resumes the latest session, a string the session with that id. */
+  resume?: string | true;
 }
 
 const FOCUSED_INPUT_HINT =
@@ -59,6 +68,32 @@ const FOCUSED_INPUT_HINT =
 const BLURRED_INPUT_HINT =
   " Menu mode: m=Model · p=Plugins · a=About · h=Help · i/Enter: type ";
 const COPY_FEEDBACK_CLEAR_MS = 2_500;
+
+const MAX_RESTORED_MESSAGES = 40;
+
+function openSession(
+  store: SessionStore,
+  resume: string | true | undefined,
+): SessionContext {
+  if (!resume) return store.create();
+  const sessions = store.list();
+  const id = resume === true ? sessions[0]?.id : resume;
+  if (id && sessions.some((session) => session.id === id)) {
+    return store.load(id);
+  }
+  const available = sessions
+    .slice(0, 10)
+    .map(
+      ({ id, updatedAt, title }) =>
+        `  ${id}  ${new Date(updatedAt).toLocaleString()}  ${title.slice(0, 60)}`,
+    );
+  throw new Error(
+    [
+      id ? `Session "${id}" was not found.` : "There is no session to resume.",
+      ...(available.length > 0 ? ["Available sessions:", ...available] : []),
+    ].join("\n"),
+  );
+}
 
 export async function startTui(options?: StartTuiOptions): Promise<void> {
   const projectDir = resolve(
@@ -85,15 +120,22 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
 
   let activeService: ManagedModelService = initialModelState.activeService;
 
+  let reportStorageError: (error: Error) => void = () => {};
+  const sessionStore = new SessionStore(projectDir, {
+    onError: (error) => reportStorageError(error),
+  });
+  const session = openSession(sessionStore, options?.resume);
+
   const agent = new AgentLoop({
     provider: activeService.provider,
     projectDir,
+    session,
     tools: createSelectedToolRegistry({ pluginManager }),
     mediaRuntime: modelSelectionService.getMediaRuntimeAccess(),
     pluginRuntime: pluginManager.getPluginRuntimeAccess(),
   });
 
-  const sessionId = agent.memory.sessionId;
+  const sessionId = agent.session.sessionId;
 
   let contextLookup: Promise<void> | null = null;
 
@@ -183,6 +225,11 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
 
   process.once("exit", () => {
     agent.close("process-exit");
+    if (session.getMessages().length > 0) {
+      process.stdout.write(
+        `Continue this session with: --resume ${sessionId}\n`,
+      );
+    }
     if (agent.logger) {
       process.stdout.write(`Session log saved: ${agent.logger.filePath}\n`);
     }
@@ -288,6 +335,32 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     feedController?.appendMessage(role, text, labelOverride);
   };
 
+  reportStorageError = (error) => {
+    if (!isDestroyed) appendMessage("error", error.message, "Session");
+  };
+
+  /** Shows the end of a resumed conversation. */
+  const showRestoredMessages = () => {
+    const messages = session
+      .getVisibleMessages()
+      .filter(
+        ({ role, content, metadata }) =>
+          (role === "user" || role === "assistant") &&
+          content.trim() &&
+          !metadata?.note,
+      );
+    if (messages.length === 0) return;
+    const shown = messages.slice(-MAX_RESTORED_MESSAGES);
+    const hidden = messages.length - shown.length;
+    if (hidden > 0) {
+      appendMessage("system", `${hidden} earlier messages are not shown.`);
+    }
+    for (const { role, content } of shown) {
+      appendMessage(role as "user" | "assistant", content);
+    }
+    appendMessage("system", `Resumed session ${sessionId}.`);
+  };
+
   // Subscribe TUI workspace & header to AgentLoop events
   agent.onEvent((event) => {
     if (isDestroyed) return;
@@ -316,6 +389,45 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       }
     },
   });
+
+  const runCommand = async (command: ChatCommand, signal: AbortSignal) => {
+    if (command.type === "compact") {
+      setStatus("COMPACTING", theme.accent);
+      await agent.compact({ tags: command.tags, signal });
+      setStatus("READY", theme.success);
+      return;
+    }
+
+    const checkpoints = session.turnCheckpoints().reverse();
+    if (checkpoints.length === 0) {
+      throw new Error("There is no earlier message to return to.");
+    }
+    const answer = await askUser(
+      {
+        id: "rewind",
+        title: "Rewind session",
+        question:
+          "Return to the point before which message? Files are not reverted.",
+        type: "select",
+        allowCustomAnswer: false,
+        options: checkpoints.map(({ prompt }, index) => ({
+          label: `${checkpoints.length - index}. ${prompt.replace(/\s+/g, " ").slice(0, 100)}`,
+        })),
+      },
+      signal,
+    );
+    const selected = checkpoints[answer.selectedIndex ?? -1];
+    setStatus("READY", theme.success);
+    if (answer.cancelled || !selected || isDestroyed) return;
+
+    await agent.rewind(selected.memento);
+    appendMessage(
+      "system",
+      "Returned to the point before that message. Files in the project were not changed. Your message is back in the prompt so you can edit it.",
+      "Session",
+    );
+    chatInput.setText(selected.prompt);
+  };
 
   let isRunning = false;
 
@@ -366,10 +478,22 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
       const turnController = new AbortController();
       activeTurnController = turnController;
 
+      const command = parseChatCommand(value);
       ensureContextWindow()
-        .then(() => agent.runTurn(value, { signal: turnController.signal }))
-        .catch(() => {
-          // Error already emitted via agent.onEvent("error")
+        .then(async () => {
+          if (command) await runCommand(command, turnController.signal);
+          else await agent.runTurn(value, { signal: turnController.signal });
+        })
+        .catch((err) => {
+          // Turn errors are already emitted via agent.onEvent("error").
+          if (!command || isDestroyed) return;
+          feedController?.clearLoading();
+          appendMessage(
+            "error",
+            err instanceof Error ? err.message : String(err),
+            "Session",
+          );
+          setStatus("READY", theme.success);
         })
         .finally(() => {
           if (activeTurnController === turnController) {
@@ -656,7 +780,11 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
 
   renderer.keyInput.on("keypress", handleGlobalKeypress);
 
-  agent.setAskQuestionHandler(async (request, signal) => {
+  /** Replaces the prompt input with a question until it is answered. */
+  async function askUser(
+    request: QuestionRequest,
+    signal?: AbortSignal,
+  ): Promise<QuestionAnswer> {
     if (isDestroyed) {
       return {
         questionId: request.id,
@@ -665,12 +793,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         cancelled: true,
       };
     }
-
-    feedController?.clearLoading();
-    feedController?.resetStream();
-    await planPanel?.refresh();
     setStatus("WAITING FOR INPUT", theme.accentSecondary);
-
     const widget = createQuestionWidget(renderer, request, signal);
     activeQuestion = widget;
     mainArea.remove(inputWrapper);
@@ -678,23 +801,30 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     if (!activeModal && !quitModal) {
       widget.focus();
     }
-
-    let resolvedAnswer: Awaited<typeof widget.promise> | null = null;
     try {
-      resolvedAnswer = await widget.promise;
-      return resolvedAnswer;
+      return await widget.promise;
     } finally {
       clearActiveQuestion();
-      if (!isDestroyed && resolvedAnswer) {
-        appendMessage("assistant", request.question, "OBER · Question");
-        appendMessage(
-          "user",
-          resolvedAnswer.cancelled ? "(Cancelled)" : resolvedAnswer.answer,
-          "You · Answer",
-        );
-        feedController?.showLoading("Continuing", { sticky: true });
-      }
     }
+  }
+
+  agent.setAskQuestionHandler(async (request, signal) => {
+    if (!isDestroyed) {
+      feedController?.clearLoading();
+      feedController?.resetStream();
+      await planPanel?.refresh();
+    }
+    const answer = await askUser(request, signal);
+    if (!isDestroyed) {
+      appendMessage("assistant", request.question, "OBER · Question");
+      appendMessage(
+        "user",
+        answer.cancelled ? "(Cancelled)" : answer.answer,
+        "You · Answer",
+      );
+      feedController?.showLoading("Continuing", { sticky: true });
+    }
+    return answer;
   });
 
   mainArea.add(header.element);
@@ -713,6 +843,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   // Mount layout and focus multi-line chat input
   renderer.root.add(root);
 
+  showRestoredMessages();
   focusChatInput();
   renderer.start();
 

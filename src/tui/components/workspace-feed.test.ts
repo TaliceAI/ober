@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { ScrollBoxRenderable } from "@opentui/core";
 import { createTestRenderer } from "@opentui/core/testing";
-import { createMessage } from "../../agent/memory.ts";
+import { createMessage } from "../../agent/context/index.ts";
 import { WorkspaceFeedController } from "./workspace-feed.ts";
 
 async function createFeedHarness() {

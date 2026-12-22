@@ -358,9 +358,10 @@ export class WorkspaceFeedController {
         }
         this.appendMessage(
           "system",
-          `Compacted context (~${event.beforeTokens} -> ~${event.afterTokens} tokens / ${event.contextWindow ?? "unknown"} window, ${event.messagesBefore} -> ${event.messagesAfter} msgs).`,
+          `${event.reason === "model_change" && event.afterTokens > event.beforeTokens ? "Restored earlier context" : "Compacted context"} (~${event.beforeTokens} -> ~${event.afterTokens} tokens / ${event.contextWindow ?? "unknown"} window, ${event.messagesBefore} -> ${event.messagesAfter} msgs).`,
           "Context",
         );
+        if (event.reason === "manual") break;
         this.showLoading(
           event.reason === "overflow_retry"
             ? "Retrying with compacted context"

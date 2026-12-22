@@ -18,7 +18,7 @@ import { theme } from "../theme.ts";
 export const EMPTY_PROJECT_FILES_MESSAGE = "No project files yet";
 export const OPEN_FOLDER_LABEL = "[open]";
 
-const IGNORED_NAMES = new Set([".git", "node_modules", ".DS_Store"]);
+const IGNORED_NAMES = new Set([".git", ".ober", "node_modules", ".DS_Store"]);
 
 const MEDIA_EXTENSIONS = new Set([
   ".mp4",

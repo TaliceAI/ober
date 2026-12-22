@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { resolveProjectDir } from "./index.ts";
+import { resolveProjectDir, resolveResume } from "./index.ts";
 
 describe("resolveProjectDir", () => {
   it("uses npm_config_local_prefix when launched via bun dev from a subdirectory", () => {
@@ -39,5 +39,22 @@ describe("resolveProjectDir", () => {
       "/repo",
     );
     expect(dir).toBe("/repo/workspaces/hoover");
+  });
+});
+
+describe("resolveResume", () => {
+  const dirOf = (...args: string[]) =>
+    resolveProjectDir(["bun", "index.ts", ...args], {}, "/repo");
+  const resumeOf = (...args: string[]) =>
+    resolveResume(["bun", "index.ts", ...args]);
+
+  it("separates the flag from the project folder", () => {
+    expect(resumeOf()).toBeUndefined();
+    expect(resumeOf("--resume")).toBe(true);
+    expect(dirOf("--resume")).toBe("/repo");
+    expect(resumeOf("film", "--resume", "ses_1")).toBe("ses_1");
+    expect(dirOf("film", "--resume", "ses_1")).toBe("/repo/film");
+    expect(resumeOf("--resume", "film")).toBe(true);
+    expect(dirOf("--resume", "film")).toBe("/repo/film");
   });
 });

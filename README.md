@@ -1,6 +1,10 @@
 # Talice OBER
 
-A CLI AI-driven media generation harness for **Talice AI**.
+AI harness for **Talice AI** built for media generation.
+
+## Project status
+
+We are in active development, there's no current compiled binary yet nor install script. Pre-alpha version, use at your own risk.
 
 ## Project Goals
 

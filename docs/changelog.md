@@ -8,19 +8,26 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Added
 
+- **LLM summaries**: when shortening older steps is not enough, the active model summarizes them. User messages and decisions stay word for word, and a failed or oversized summary is discarded.
+- **`/compact` and `/rewind`**: summarize the session or shorten steps by tag (`/compact run_command`), and return to an earlier message. Rewinding does not revert files.
+- **Saved sessions**: each session is stored in `.ober/sessions/` in the project folder (git-ignored). `--resume [id]` continues the latest or a given session. `.ober` is hidden from file lists, and file tools cannot write to it.
 - **`!CTX` label**: shown next to the model name when the provider does not report a context window.
-- **Context and memory design (`docs/design/context-memento.md`)**: proposal for a Memento-based session ledger with tags and compression levels.
+- **Context and memory design (`docs/design/context-memento.md`)**: design of the Memento-based session ledger, its tags and compression levels, and the remaining phases.
 
 ### Changed
 
+- **Session context rewritten with the Memento pattern (`src/agent/context/`)**: `SessionContext` replaces `AgentMemory` and `ContextManager`. History is an append-only ledger of tagged entries; compaction only changes which level of detail the model sees and is recorded as a restorable memento. Switching to a model with a larger window brings the full history back.
+- **Sizes scale with the model's window**: tool result limits, trimming and recent-work protection are now shares of the context window. `ContextPolicy` drops `keepRecentMessages` and `maxSummaryChars`, and adds `recentRatio`.
+- **User input is never shortened**: if it cannot fit the context window, the turn stops with a clear error instead of silently cutting text or the system prompt.
 - **Context windows are never hardcoded**: removed the default windows of all providers and of `ContextManager`. Ollama's window now comes from `/api/show` (`OLLAMA_NUM_CTX` still overrides it). With an unknown window, OBER compacts only after the provider reports an overflow.
-
 - **Renamed Gaffer to OBER**: product name, TUI header/labels, system prompt, package name (`talice-ober`) and `Gaffer*` types (`OberConfig`, `OberAuth`, `OberPlugin`, `OberHeader`).
 - **Quit confirmation (`src/tui/modal/quit-modal.ts`)**: Ctrl+C now opens a dialog instead of quitting immediately; pressing Ctrl+C again quits and Esc cancels.
 - **Reorganized `src/tui/`**: files are grouped into `modal/`, `components/`, `layouts/` and `utils/`; the main/sidebar split moved from `app.ts` to `layouts/app-layout.ts`. No behavior change.
 
 ### Fixed
 
+- **Logs of a resumed session**: session and LLM debug logs are appended to instead of overwritten.
+- **Compaction no longer deletes history**: context overflows and budget compaction leave the stored session intact ([postmortem](postmortems/2026-12-22-memory-pressure-erased-history.md)).
 - **Wrong context window after launch**: the real window is now resolved at startup instead of only after opening the Model modal ([postmortem](postmortems/2026-12-22-memory-pressure-erased-history.md)).
 - **History lost when the model server runs low on memory**: such errors are no longer treated as context overflow, and the stored history stays intact ([postmortem](postmortems/2026-12-22-memory-pressure-erased-history.md)).
 

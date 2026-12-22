@@ -34,4 +34,4 @@ Across the session logs, the same model appears with two windows: `omlx:Qwen3.5-
 
 - A temporary server condition must never cause a permanent change to session history.
 - A silent default hides missing data. Show that a value is unknown instead of guessing it.
-- Genuine overflows still compact history permanently. The ledger in `docs/design/context-memento.md` removes that risk.
+- Stored history and what the model sees must be separate. `SessionContext` (`docs/design/context-memento.md`) now keeps the full history for every kind of compaction.

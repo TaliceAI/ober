@@ -23,6 +23,53 @@ export function formatModelLabel(
     : provider.name;
 }
 
+export interface ContextUsage {
+  tokens: number;
+  /** Null when the context window is unknown. */
+  contextWindow: number | null;
+}
+
+const USAGE_BAR_CELLS = 8;
+/** Compaction starts at about 75% of the input budget. */
+const USAGE_WARNING_RATIO = 0.75;
+const USAGE_CRITICAL_RATIO = 0.9;
+
+function formatTokens(tokens: number): string {
+  if (tokens < 1_000) return String(tokens);
+  // 999.5k and up would round to "1000k".
+  const [value, unit] =
+    tokens < 999_500 ? [tokens / 1_000, "k"] : [tokens / 1_000_000, "M"];
+  return `${value < 10 ? Number(value.toFixed(1)) : Math.round(value)}${unit}`;
+}
+
+/** For example `CTX ▰▰▱▱▱▱▱▱ 32k / 131k (24%)`. */
+export function formatContextUsage({ tokens, contextWindow }: ContextUsage): {
+  text: string;
+  color: string;
+} {
+  if (!contextWindow) {
+    return {
+      text: `CTX ${formatTokens(tokens)} / unknown`,
+      color: theme.textMuted,
+    };
+  }
+  const ratio = tokens / contextWindow;
+  const filled = Math.min(
+    USAGE_BAR_CELLS,
+    tokens > 0 ? Math.max(1, Math.round(ratio * USAGE_BAR_CELLS)) : 0,
+  );
+  const bar = "▰".repeat(filled) + "▱".repeat(USAGE_BAR_CELLS - filled);
+  return {
+    text: `CTX ${bar} ${formatTokens(tokens)} / ${formatTokens(contextWindow)} (${Math.round(ratio * 100)}%)`,
+    color:
+      ratio >= USAGE_CRITICAL_RATIO
+        ? theme.error
+        : ratio >= USAGE_WARNING_RATIO
+          ? theme.warning
+          : theme.textMuted,
+  };
+}
+
 export type HeaderMenuAction = "model" | "plugins" | "about" | "help";
 
 export interface OberHeaderOptions {
@@ -62,6 +109,7 @@ export class OberHeader {
   private modelLabel: string;
   private statusLabel = "CONNECTING";
   private statusColor: string = theme.warning;
+  private contextUsage: ContextUsage | null = null;
   private activeMenu: HeaderMenuAction | null = null;
 
   constructor(ctx: RenderContext, options: OberHeaderOptions) {
@@ -182,7 +230,7 @@ export class OberHeader {
 
     this.sessionInfoText = new TextRenderable(ctx, {
       id: "session-info",
-      height: 2,
+      height: 3,
       flexShrink: 0,
       textAlign: "right",
       content: "",
@@ -231,6 +279,11 @@ export class OberHeader {
     this.renderStatus();
   }
 
+  setContextUsage(usage: ContextUsage): void {
+    this.contextUsage = usage;
+    this.renderStatus();
+  }
+
   setActiveMenu(action: HeaderMenuAction | null): void {
     const prev = this.activeMenu;
     this.activeMenu = action;
@@ -240,11 +293,14 @@ export class OberHeader {
 
   private renderStatus(): void {
     if (this.sessionInfoText.isDestroyed) return;
+    const usage = this.contextUsage
+      ? formatContextUsage(this.contextUsage)
+      : { text: "", color: theme.textMuted };
     this.sessionInfoText.content = t`${fg(this.statusColor)(
       `● ${this.statusLabel}`,
     )}  ${bold(fg(theme.text)(this.sessionId))}\n${fg(theme.textMuted)(
       this.modelLabel,
-    )}`;
+    )}\n${fg(usage.color)(usage.text)}`;
   }
 
   private renderMenuButton(action: HeaderMenuAction): void {

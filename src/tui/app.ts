@@ -154,6 +154,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         if (isDestroyed || service.provider.contextWindow === undefined) return;
         activeService = service;
         agent.setProvider(service.provider);
+        void agent.reportContextUsage();
       })
       .finally(() => {
         contextLookup = null;
@@ -364,6 +365,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   // Subscribe TUI workspace & header to AgentLoop events
   agent.onEvent((event) => {
     if (isDestroyed) return;
+    if (event.type === "context:usage") header.setContextUsage(event);
     feedController?.handleAgentEvent(event);
   });
 
@@ -611,6 +613,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         onHarnessModelChanged: (service) => {
           activeService = service;
           agent.setProvider(service.provider);
+          void agent.reportContextUsage();
           header.setModelLabel(modelLabelOf(service));
           runModelHealthCheck(service, { isStartup: false });
         },
@@ -848,6 +851,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
   renderer.start();
 
   // Run non-blocking health check on the configured harness model provider
+  void agent.reportContextUsage();
   void ensureContextWindow();
   runModelHealthCheck(activeService, { isStartup: true });
 }

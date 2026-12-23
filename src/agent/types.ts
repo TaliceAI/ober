@@ -45,6 +45,11 @@ export interface ModelProvider {
   contextWindow?: number;
   /** Maximum output tokens allowed per generation step. */
   maxOutputTokens?: number;
+  /**
+   * Runs on the user's own hardware, where reading a prompt again takes minutes.
+   * The start of the prompt, including the tool list, is then kept unchanged.
+   */
+  local?: boolean;
   generate(input: {
     messages: AgentMessage[];
     systemPrompt: string;
@@ -101,7 +106,13 @@ export type AskQuestionHandler = (
 export type ToolOutputStream = "stdout" | "stderr";
 
 export type AgentActivityKind =
-  "thinking" | "preparing_tool" | "loading_tool" | "retrying" | "compacting";
+  | "reading_context"
+  | "thinking"
+  | "writing"
+  | "preparing_tool"
+  | "loading_tool"
+  | "retrying"
+  | "compacting";
 
 export type AgentEvent =
   | { type: "turn:start"; step: number }

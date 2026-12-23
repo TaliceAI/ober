@@ -20,10 +20,11 @@ import {
 } from "./loop/project-rules.ts";
 import { ToolExecutor } from "./loop/tool-executor.ts";
 import {
+  formatPlanProgress,
   PlanWorkflowController,
   readExistingPlanContent,
 } from "./plan/index.ts";
-import { DEFAULT_SYSTEM_PROMPT } from "./prompts/index.ts";
+import { DEFAULT_SYSTEM_PROMPT, WORKBENCH_PROMPT } from "./prompts/index.ts";
 import {
   ToolRegistry,
   type AgentTool,
@@ -89,7 +90,9 @@ export interface AgentLoopConfig {
   /**
    * On-demand workbench tool loading configuration. Enabled by default so only
    * `search` is sent initially; tools (and `dispose`) are loaded/unloaded on
-   * demand. Pass `false` to send all tool schemas eagerly.
+   * demand. Pass `false` to send all tool schemas eagerly. When omitted, local
+   * models get all schemas too, because a changed tool list makes them read the
+   * whole prompt again.
    */
   workbench?: boolean | ToolWorkbenchOptions;
 }
@@ -117,7 +120,7 @@ export class AgentLoop {
 
   private _provider: ModelProvider;
   private readonly configuredRequirePlanApproval?: boolean;
-  private readonly baseSystemPrompt: string;
+  private readonly customSystemPrompt?: string;
   private readonly listeners = new Set<AgentEventListener>();
   private readonly planWorkflow: PlanWorkflowController;
   private readonly modelInvoker: ModelInvoker;
@@ -132,7 +135,7 @@ export class AgentLoop {
   constructor(config: AgentLoopConfig) {
     this._provider = config.provider;
     this.projectDir = resolve(config.projectDir ?? process.cwd());
-    this.baseSystemPrompt = config.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
+    this.customSystemPrompt = config.systemPrompt;
     this.tools = config.tools ?? new ToolRegistry();
     this.session =
       config.session ??
@@ -195,6 +198,8 @@ export class AgentLoop {
     this.workbench = new ToolWorkbench({
       registry: this.tools,
       options: config.workbench,
+      sendAllTools: () =>
+        config.workbench === undefined && this._provider.local === true,
       isToolAllowed: (name) => this.guardrails.isToolAllowed(name),
       getEnabledPlugins: () => this.pluginRuntime?.getEnabledPlugins() ?? [],
       onChange: (change) => {
@@ -341,6 +346,7 @@ export class AgentLoop {
       planExistsOnDisk: Boolean(await readExistingPlanContent(this.projectDir)),
     });
 
+    this.session.releasePressure();
     this.session.save("turn");
     const userMessage = this.session.addMessage("user", userPrompt);
     this.emit({ type: "message", message: userMessage });
@@ -358,6 +364,7 @@ export class AgentLoop {
       this.emit({ type: "turn:start", step });
 
       try {
+        await this.remindOfPlan();
         const response = await this.modelInvoker.invoke({
           turn: currentTurn,
           step,
@@ -431,6 +438,7 @@ export class AgentLoop {
   async compact(
     options: { tags?: Tag[]; signal?: AbortSignal } = {},
   ): Promise<CompactResult> {
+    this.session.releasePressure();
     const shape = await this.requestShape();
     const before = this.session.prepare(shape);
 
@@ -493,23 +501,48 @@ export class AgentLoop {
     };
   }
 
+  /**
+   * Tells the model when the plan status changes, and keeps the task list in
+   * view while an approved plan is carried out.
+   */
+  private async remindOfPlan(): Promise<void> {
+    const { status, requiresApproval } = this.planWorkflow;
+    const parts: string[] = [];
+    // The system prompt already covers starting without a plan.
+    if (
+      requiresApproval &&
+      (status !== "none" || this.session.latestReminder() !== undefined)
+    ) {
+      parts.push(
+        `[Plan status, added automatically] ${PLAN_STATUS_NOTES[status]}`,
+      );
+    }
+    if (status === "approved") {
+      const plan = await readExistingPlanContent(this.projectDir);
+      const progress = plan ? formatPlanProgress(plan) : undefined;
+      if (progress) parts.push(progress);
+    }
+    if (parts.length > 0) this.session.remind(parts.join("\n"));
+  }
+
   private emit(event: AgentEvent): void {
     for (const listener of this.listeners) {
       listener(event);
     }
   }
 
+  /**
+   * Must stay the same between steps: local model servers read the whole prompt
+   * again after a change. Report changing state through `remindOfPlan`.
+   */
   private async composeSystemPrompt(): Promise<string> {
     const sections = [
-      this.baseSystemPrompt,
+      this.customSystemPrompt ?? DEFAULT_SYSTEM_PROMPT,
+      ...(this.customSystemPrompt === undefined && this.workbench.enabled
+        ? [WORKBENCH_PROMPT]
+        : []),
       `Project directory: ${this.projectDir}\nAll file writes and rm deletions must stay inside this project directory; writing or running rm outside it is forbidden.`,
     ];
-
-    if (this.planWorkflow.requiresApproval) {
-      sections.push(
-        `Plan status: ${PLAN_STATUS_NOTES[this.planWorkflow.status]}`,
-      );
-    }
 
     const modelsSection = await this.describeConfiguredModels();
     if (modelsSection) sections.push(modelsSection);

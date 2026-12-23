@@ -285,6 +285,8 @@ export async function discoverOmlx(options?: {
 }
 
 export class OmlxProvider extends OpenAiCompatibleProvider {
+  readonly local = true;
+
   constructor(config: OmlxProviderConfig) {
     super({
       model: config.model,

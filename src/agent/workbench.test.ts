@@ -852,7 +852,10 @@ describe("AgentLoop workbench integration", () => {
       name: "mock-local",
       async generate(input): Promise<ModelResponse> {
         step += 1;
-        const lastTool = input.messages.at(-1);
+        // A reminder of the plan can follow the tool result.
+        const lastTool = input.messages
+          .slice(-2)
+          .findLast((m) => m.role === "tool");
         if (lastTool?.role === "tool") {
           const parsed = JSON.parse(lastTool.content) as {
             name: string;

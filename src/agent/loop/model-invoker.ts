@@ -30,6 +30,8 @@ export interface ModelInvokerDeps {
   onSummaryCost?: (usd: number) => void;
   maxCompactionRetries: number;
   maxEmptyResponseRetries?: number;
+  /** Silence after which the feed says what the model is probably doing. */
+  quietMs?: number;
 }
 
 export interface InvokeModelParams {
@@ -46,6 +48,7 @@ export interface InvokeModelParams {
 /** Shrink ratios applied to the current size when retrying after a failure. */
 const OVERFLOW_SHRINK_RATIO = 0.5;
 const TRUNCATION_SHRINK_RATIO = 0.55;
+const DEFAULT_QUIET_MS = 3_000;
 const DEFAULT_THINKING_PREVIEW_CHARS = 96;
 
 const COMPACTION_EVENT_REASONS = {
@@ -54,6 +57,10 @@ const COMPACTION_EVENT_REASONS = {
   pressure: "memory_pressure",
   "model-change": "model_change",
 } as const satisfies Record<NonNullable<PreparedRequest["changed"]>, string>;
+
+function formatTokenCount(tokens: number): string {
+  return tokens < 1_000 ? String(tokens) : `${(tokens / 1_000).toFixed(1)}k`;
+}
 
 /**
  * Extracts a compact single-line live preview from the latest non-empty line
@@ -137,6 +144,7 @@ export class ModelInvoker {
         maxInputTokens: prepared.budget.maxInputTokens,
         contextWindow: prepared.budget.contextWindow,
         compacted: prepared.changed !== undefined,
+        ...(prepared.underPressure ? { memoryPressure: true } : {}),
         mementoId: prepared.mementoId,
         ...(retries > 0 ? { compactionRetry: retries } : {}),
         ...(emptyRetries > 0 ? { emptyResponseRetry: emptyRetries } : {}),
@@ -165,6 +173,7 @@ export class ModelInvoker {
           systemPrompt,
           requestMessages,
           tools,
+          prepared.afterTokens,
           signal,
         );
       } catch (err) {
@@ -324,14 +333,16 @@ export class ModelInvoker {
     }
   }
 
-  private generate(
+  private async generate(
     provider: ModelProvider,
     step: number,
     systemPrompt: string,
     messages: AgentMessage[],
     tools: ToolDescriptorLike[],
+    inputTokens: number,
     signal?: AbortSignal,
   ): Promise<ModelResponse> {
+    const quiet = this.watchForSilence(step, inputTokens);
     let hasVisibleText = false;
     let streamedText = "";
     let thinkingText = "";
@@ -339,13 +350,14 @@ export class ModelInvoker {
     const streamingToolNames = new Map<number, string>();
     let lastToolLabel = "";
 
-    return provider.generate({
+    const request = {
       messages,
       systemPrompt,
       tools,
       signal,
-      onToken: (delta) => {
+      onToken: (delta: string) => {
         if (!delta) return;
+        quiet.onOutput();
         let emittedDelta = delta;
         if (!hasVisibleText) {
           emittedDelta = delta.trimStart();
@@ -359,11 +371,12 @@ export class ModelInvoker {
           accumulated: streamedText,
         });
       },
-      onThinking: (delta) => {
+      onThinking: (delta: string) => {
         if (!delta) return;
+        const wasQuiet = quiet.onOutput();
         thinkingText += delta;
         const preview = extractThinkingPreview(thinkingText);
-        if (!preview || preview === lastThinkingPreview) return;
+        if (!preview || (preview === lastThinkingPreview && !wasQuiet)) return;
         lastThinkingPreview = preview;
         this.deps.emit({
           type: "activity",
@@ -373,7 +386,8 @@ export class ModelInvoker {
           detail: preview,
         });
       },
-      onToolCallDelta: ({ index, name }) => {
+      onToolCallDelta: ({ index, name }: { index: number; name?: string }) => {
+        quiet.stop();
         const cleanName = name?.trim();
         if (!cleanName) return;
         streamingToolNames.set(index, cleanName);
@@ -394,7 +408,61 @@ export class ModelInvoker {
           label,
         });
       },
-    });
+    };
+    try {
+      return await provider.generate(request);
+    } finally {
+      quiet.stop();
+    }
+  }
+
+  /**
+   * Explains long silences. Before the first output the server is reading the
+   * prompt. Later it is usually writing a tool call, which servers such as
+   * Ollama only send once it is complete.
+   */
+  private watchForSilence(step: number, inputTokens: number) {
+    const quietMs = this.deps.quietMs ?? DEFAULT_QUIET_MS;
+    let hasOutput = false;
+    let reported = false;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        reported = true;
+        this.deps.emit({
+          type: "activity",
+          step,
+          ...(hasOutput
+            ? {
+                kind: "writing" as const,
+                label: "Writing",
+                detail: "Long tool calls appear once they are complete",
+              }
+            : {
+                kind: "reading_context" as const,
+                label: "Reading context",
+                detail: `~${formatTokenCount(inputTokens)} tokens`,
+              }),
+        });
+      }, quietMs);
+    };
+    arm();
+    return {
+      /** Returns whether a silence had been reported. */
+      onOutput: (): boolean => {
+        const wasReported = reported;
+        reported = false;
+        hasOutput = true;
+        if (!stopped) arm();
+        return wasReported;
+      },
+      stop: () => {
+        stopped = true;
+        clearTimeout(timer);
+      },
+    };
   }
 
   /** Summarizes older work first when shortening it would not be enough. */

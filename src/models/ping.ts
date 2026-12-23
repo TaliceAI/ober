@@ -124,6 +124,8 @@ export async function discoverPing(options?: {
 }
 
 export class PingProvider extends OpenAiCompatibleProvider {
+  readonly local = true;
+
   constructor(config: PingProviderConfig) {
     super({
       model: config.model,

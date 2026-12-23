@@ -84,6 +84,8 @@ export interface DisposeToolsResult {
 export interface ToolWorkbenchDeps {
   registry: ToolRegistry;
   options?: boolean | ToolWorkbenchOptions;
+  /** Checked on each use: while true, all tools are sent and none are loaded on demand. */
+  sendAllTools?: () => boolean;
   /** Optional predicate to exclude guardrail-blocked tools from discovery/loading. */
   isToolAllowed?: (name: string) => boolean;
   /** Optional plugin metadata lookup used to attach plugin guidance on search. */
@@ -209,12 +211,13 @@ export function resolveWorkbenchOptions(
  * request; calling `dispose` puts unneeded tools back to keep context lean.
  */
 export class ToolWorkbench {
-  readonly enabled: boolean;
   readonly enforceLoaded: boolean;
   readonly resetOnTurn: boolean;
   readonly searchTool: AgentTool<SearchToolsArgs>;
   readonly disposeTool: AgentTool<DisposeToolsArgs>;
 
+  private readonly configuredEnabled: boolean;
+  private readonly sendAllTools: () => boolean;
   private readonly registry: ToolRegistry;
   private readonly isToolAllowed: (name: string) => boolean;
   private readonly getEnabledPlugins?: () => EnabledPluginContext[];
@@ -223,7 +226,8 @@ export class ToolWorkbench {
 
   constructor(deps: ToolWorkbenchDeps) {
     const resolved = resolveWorkbenchOptions(deps.options);
-    this.enabled = resolved.enabled;
+    this.configuredEnabled = resolved.enabled;
+    this.sendAllTools = deps.sendAllTools ?? (() => false);
     this.enforceLoaded = resolved.enforceLoaded;
     this.resetOnTurn = resolved.resetOnTurn;
     this.registry = deps.registry;
@@ -245,6 +249,11 @@ export class ToolWorkbench {
 
     this.searchTool = this.createSearchTool();
     this.disposeTool = this.createDisposeTool();
+  }
+
+  /** Whether tools are loaded on demand. Can change with the model. */
+  get enabled(): boolean {
+    return this.configuredEnabled && !this.sendAllTools();
   }
 
   isWorkbenchTool(name: string): boolean {

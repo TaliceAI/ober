@@ -275,6 +275,7 @@ export async function fetchOllamaContextWindow(options: {
 }
 
 export class OllamaProvider implements ModelProvider {
+  readonly local = true;
   readonly name: string;
   readonly model: string;
   readonly baseUrl: string;

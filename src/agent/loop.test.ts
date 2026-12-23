@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentLoop } from "./loop.ts";
-import { extractThinkingPreview } from "./loop/model-invoker.ts";
+import { SessionContext } from "./context/index.ts";
+import { extractThinkingPreview, ModelInvoker } from "./loop/model-invoker.ts";
 import { coreTools, createCoreToolRegistry } from "./tools/index.ts";
 import type {
   AgentEvent,
@@ -989,6 +990,57 @@ describe("AgentLoop multi-step tool execution", () => {
     expect(sentChars[2]!).toBeGreaterThan(sentChars[0]!);
   });
 
+  it("does not send the full history again on every step after a memory error", async () => {
+    const projectDir = await createTempDir("talice-ober-mem-loop-proj-");
+    await writeFile(join(projectDir, "PLAN.md"), "# PLAN\n\n- [ ] Render\n");
+    const maxChars = 40_000;
+    let failures = 0;
+    let steps = 0;
+    const requests: string[] = [];
+    const provider: ModelProvider = {
+      name: "low-memory-provider",
+      contextWindow: 262_144,
+      async generate(input): Promise<ModelResponse> {
+        const chars = input.messages.reduce((n, m) => n + m.content.length, 0);
+        if (chars > maxChars) {
+          failures += 1;
+          throw new Error("[METAL] failed: Insufficient Memory");
+        }
+        requests.push(input.messages.map((m) => m.content).join("\n"));
+        steps += 1;
+        return steps > 25
+          ? { text: "done", done: true, doneReason: "stop" }
+          : {
+              toolCalls: [
+                { id: `c${steps}`, name: "bulky", args: { n: steps } },
+              ],
+            };
+      },
+    };
+    const tools = createCoreToolRegistry();
+    tools.register({
+      name: "bulky",
+      description: "Returns a lot of text",
+      category: "system",
+      execute: async () => "x".repeat(3_000),
+    });
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools,
+      logger: false,
+      workbench: false,
+    });
+
+    expect((await loop.runTurn("continue")).ok).toBe(true);
+    expect(failures).toBeGreaterThan(0);
+    // 14 of these steps are over the limit in full.
+    expect(failures).toBeLessThanOrEqual(3);
+    for (const content of requests) {
+      expect(content).toContain("1. [ ] Render  <- next");
+    }
+  });
+
   it("derives contextWindow and reserveOutputTokens solely from provider", async () => {
     const projectDir = await createTempDir("talice-ober-sot-proj-");
     const provider: ModelProvider = {
@@ -1251,5 +1303,140 @@ describe("Streaming whitespace suppression and ephemeral activity events", () =>
         detail: "Empty model response (attempt 1/2)",
       },
     ]);
+  });
+});
+
+describe("AgentLoop with local models", () => {
+  it("keeps the start of the prompt unchanged through planning and approval", async () => {
+    const projectDir = await createTempDir("talice-ober-prefix-");
+    const plan = "# PLAN: Demo\n\n- [ ] Write notes\n";
+    const calls = [
+      { name: "write_file", args: { path: "PLAN.md", content: plan } },
+      { name: "request_plan_approval", args: {} },
+      { name: "write_file", args: { path: "notes.txt", content: "hi" } },
+      {
+        name: "update_plan_tasks",
+        args: { updates: [{ index: 1, completed: true }] },
+      },
+    ];
+    const requests: Array<{
+      systemPrompt: string;
+      tools: string[];
+      messages: AgentMessage[];
+    }> = [];
+    const provider: ModelProvider = {
+      name: "local-model",
+      local: true,
+      async generate(input): Promise<ModelResponse> {
+        const call = calls[requests.length];
+        requests.push({
+          systemPrompt: input.systemPrompt,
+          tools: input.tools.map((tool) => tool.name),
+          messages: [...input.messages],
+        });
+        return call
+          ? { toolCalls: [{ id: `c${requests.length}`, ...call }] }
+          : { text: "Done.", done: true, doneReason: "stop" };
+      },
+    };
+    const loop = new AgentLoop({
+      provider,
+      projectDir,
+      tools: createCoreToolRegistry(),
+      logger: false,
+      askQuestion: async (request) => ({
+        questionId: request.id,
+        type: request.type,
+        answer: "approve",
+        selectedIndex: 0,
+        selectedOption: request.options?.[0],
+      }),
+    });
+
+    expect((await loop.runTurn("Write notes")).ok).toBe(true);
+    expect(loop.planStatus).toBe("approved");
+    expect(existsSync(join(projectDir, "notes.txt"))).toBe(true);
+    expect(requests).toHaveLength(5);
+
+    const [first] = requests;
+    expect(first!.tools).toEqual(coreTools.map((tool) => tool.name));
+    expect(first!.systemPrompt).not.toContain("Workbench:");
+    requests.slice(1).forEach((request, i) => {
+      const previous = requests[i]!;
+      expect(request.systemPrompt).toBe(previous.systemPrompt);
+      expect(request.tools).toEqual(previous.tools);
+      expect(request.messages.slice(0, previous.messages.length)).toEqual(
+        previous.messages,
+      );
+    });
+    expect(requests[1]!.messages.at(-1)!.content).toContain(
+      "awaiting user approval",
+    );
+    expect(requests[2]!.messages.at(-1)!.content).toContain(
+      "PLAN.md is approved",
+    );
+  });
+
+  it("loads tools on demand again after switching to a cloud model", async () => {
+    const projectDir = await createTempDir("talice-ober-switch-");
+    const seen: Array<{ systemPrompt: string; tools: string[] }> = [];
+    const providerOf = (local: boolean): ModelProvider => ({
+      name: local ? "local" : "cloud",
+      local,
+      async generate(input): Promise<ModelResponse> {
+        seen.push({
+          systemPrompt: input.systemPrompt,
+          tools: input.tools.map((tool) => tool.name),
+        });
+        return { text: "ok", done: true, doneReason: "stop" };
+      },
+    });
+    const loop = new AgentLoop({
+      provider: providerOf(true),
+      projectDir,
+      tools: createCoreToolRegistry(),
+      logger: false,
+    });
+    await loop.runTurn("hi");
+    loop.setProvider(providerOf(false));
+    await loop.runTurn("hi");
+
+    expect(seen[0]!.tools).toHaveLength(coreTools.length);
+    expect(seen[1]!.tools).toEqual(["search"]);
+    expect(seen[1]!.systemPrompt).toContain("Workbench:");
+  });
+});
+
+describe("ModelInvoker silence", () => {
+  it("says when the model is reading the prompt or writing a tool call", async () => {
+    const activities: Array<Extract<AgentEvent, { type: "activity" }>> = [];
+    const invoker = new ModelInvoker({
+      provider: () => ({
+        name: "slow",
+        async generate(input): Promise<ModelResponse> {
+          await Bun.sleep(60);
+          input.onThinking?.("Now write the file.");
+          await Bun.sleep(60);
+          return { text: "ok", done: true, doneReason: "stop" };
+        },
+      }),
+      session: new SessionContext(),
+      emit: (event) => {
+        if (event.type === "activity") activities.push(event);
+      },
+      maxCompactionRetries: 0,
+      quietMs: 20,
+    });
+
+    await invoker.invoke({ step: 1, systemPrompt: "x".repeat(400), tools: [] });
+    expect(activities.map(({ kind }) => kind)).toEqual([
+      "reading_context",
+      "thinking",
+      "writing",
+    ]);
+    expect(activities[0]!.detail).toMatch(/^~[\d.]+k? tokens$/);
+
+    await Bun.sleep(40);
+    expect(activities).toHaveLength(3);
   });
 });

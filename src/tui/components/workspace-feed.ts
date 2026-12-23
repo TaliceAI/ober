@@ -220,7 +220,11 @@ export class WorkspaceFeedController {
               ? "LOADING TOOL"
               : event.kind === "retrying"
                 ? "RETRYING"
-                : "THINKING";
+                : event.kind === "reading_context"
+                  ? "READING CONTEXT"
+                  : event.kind === "writing"
+                    ? "WRITING"
+                    : "THINKING";
         this.setStatus(`${statusPrefix} (step ${event.step})`, statusColor);
         this.showLoading(event.label, {
           detail: event.detail,
@@ -240,6 +244,11 @@ export class WorkspaceFeedController {
           this.setStatus("STREAMING", theme.accent);
           this.activeStream = this.startStreamingMessage(trimmedStart);
         } else {
+          // Text continues after a pause that showed an activity.
+          if (this.activeLoading) {
+            this.clearLoading();
+            this.setStatus("STREAMING", theme.accent);
+          }
           this.activeStream.bodyText.content = event.accumulated.trimStart();
         }
         break;
@@ -350,7 +359,7 @@ export class WorkspaceFeedController {
         if (event.reason === "memory_pressure") {
           this.appendMessage(
             "system",
-            "The model server is low on memory. Retrying this step with a shorter context; the session history is kept.",
+            "The model server is low on memory. OBER uses a shorter context for the rest of this turn; the session history is kept.",
             "Context",
           );
           this.showLoading("Retrying with a shorter context");

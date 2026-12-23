@@ -10,6 +10,7 @@ import {
   strikethrough,
   t,
   type RenderContext,
+  type StyledText,
 } from "@opentui/core";
 import type { PlanApprovalStatus } from "../../agent/types.ts";
 import { enableAreaSelection } from "../utils/selection-clipboard.ts";
@@ -312,14 +313,16 @@ export class PlanPanel {
 
       if (line.kind === "task") {
         const pad = "  ".repeat(line.indent);
-        const content = line.checked
-          ? t`${pad}${bold(fg(theme.success)("[✓]"))} ${strikethrough(fg(theme.textMuted)(line.text))}`
-          : t`${pad}${fg(theme.textDim)("[ ]")} ${fg(theme.text)(line.text)}`;
         scrollBox.add(
-          new TextRenderable(this.ctx, {
-            content,
-            wrapMode: "word",
-          }),
+          line.checked
+            ? this.createListRow(
+                t`${pad}${bold(fg(theme.success)("[✓]"))} `,
+                t`${strikethrough(fg(theme.textMuted)(line.text))}`,
+              )
+            : this.createListRow(
+                t`${pad}${fg(theme.textDim)("[ ]")} `,
+                t`${fg(theme.text)(line.text)}`,
+              ),
         );
         return;
       }
@@ -327,10 +330,10 @@ export class PlanPanel {
       if (line.kind === "bullet") {
         const pad = "  ".repeat(line.indent);
         scrollBox.add(
-          new TextRenderable(this.ctx, {
-            content: t`${pad}${fg(theme.textDim)("•")} ${fg(theme.textMuted)(line.text)}`,
-            wrapMode: "word",
-          }),
+          this.createListRow(
+            t`${pad}${fg(theme.textDim)("•")} `,
+            t`${fg(theme.textMuted)(line.text)}`,
+          ),
         );
         return;
       }
@@ -346,6 +349,37 @@ export class PlanPanel {
 
     this.activeBody = scrollBox;
     this.element.add(scrollBox);
+  }
+
+  /**
+   * Lays out a list item as two columns so wrapped label lines align with the
+   * label's start. The marker keeps its trailing space because selections join
+   * same-row segments without a separator.
+   */
+  private createListRow(marker: StyledText, label: StyledText): BoxRenderable {
+    const row = new BoxRenderable(this.ctx, {
+      width: "100%",
+      flexDirection: "row",
+      flexShrink: 0,
+    });
+    row.add(
+      new TextRenderable(this.ctx, {
+        content: marker,
+        wrapMode: "none",
+        flexShrink: 0,
+      }),
+    );
+    row.add(
+      new TextRenderable(this.ctx, {
+        content: label,
+        wrapMode: "word",
+        flexGrow: 1,
+        flexShrink: 1,
+        flexBasis: 0,
+        minWidth: 0,
+      }),
+    );
+    return row;
   }
 
   private scheduleRefresh(): void {

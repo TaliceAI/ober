@@ -219,4 +219,34 @@ describe("WorkspaceFeedController ephemeral activity and empty-call suppression"
       setup.renderer.destroy();
     }
   });
+
+  it("removes the writing indicator when streamed text continues", async () => {
+    const { setup, controller, statuses } = await createFeedHarness();
+    try {
+      controller.handleAgentEvent({
+        type: "message:delta",
+        delta: "First",
+        accumulated: "First",
+      });
+      controller.handleAgentEvent({
+        type: "activity",
+        step: 1,
+        kind: "writing",
+        label: "Writing",
+      });
+      expect(statuses.at(-1)).toBe("WRITING (step 1)");
+      expect(controller.hasActiveLoading).toBe(true);
+
+      controller.handleAgentEvent({
+        type: "message:delta",
+        delta: " second",
+        accumulated: "First second",
+      });
+      expect(controller.hasActiveLoading).toBe(false);
+      expect(statuses.at(-1)).toBe("STREAMING");
+    } finally {
+      controller.destroy();
+      setup.renderer.destroy();
+    }
+  });
 });

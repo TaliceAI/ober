@@ -531,7 +531,7 @@ describe("TUI automatic copy-on-select and area selection", () => {
       await mockMouse.drag(1, taskRow, taskEndCol, taskRow);
       await Bun.sleep(5);
       expect(recorder.copied.at(-1)).toContain(
-        "Write Hungarian wine narration",
+        "[ ] Write Hungarian wine narration",
       );
 
       // Open AboutModal on top and drag text inside it

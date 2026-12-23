@@ -180,4 +180,47 @@ describe("PlanPanel live TUI component", () => {
       await setup.dispose();
     }
   });
+
+  it("aligns wrapped task and bullet lines with the start of their label", async () => {
+    const projectDir = await createTempDir();
+    await writeFile(
+      join(projectDir, PLAN_FILENAME),
+      [
+        "- [ ] Alpha landscapes with brutalist architecture",
+        "- [x] Bravo landscapes with brutalist architecture",
+        "  - Charlie landscapes with brutalist architecture",
+        "- [ ] Delta",
+      ].join("\n"),
+      "utf8",
+    );
+    const setup = await createTestRenderer({ width: 36, height: 16 });
+    const panel = new PlanPanel(setup.renderer, {
+      projectDir,
+      pollIntervalMs: 0,
+      debounceMs: 10,
+    });
+
+    try {
+      setup.renderer.root.add(panel.element);
+      for (let i = 0; i < 30; i++) {
+        await panel.refresh();
+        await setup.renderOnce();
+        if (setup.captureCharFrame().includes("Delta")) break;
+        await Bun.sleep(10);
+      }
+
+      const lines = setup.captureCharFrame().split("\n");
+      for (const label of ["Alpha", "Bravo", "Charlie"]) {
+        const row = lines.findIndex((line) => line.includes(label));
+        expect(row).toBeGreaterThan(0);
+        const wrapped = lines[row + 1]!.replace(/│/g, " ");
+        expect(wrapped.trim()).not.toBe("");
+        expect(wrapped.search(/\S/)).toBe(lines[row]!.indexOf(label));
+      }
+      expect(lines.some((line) => line.includes("[ ] Delta"))).toBe(true);
+    } finally {
+      panel.destroy();
+      await setup.dispose();
+    }
+  });
 });

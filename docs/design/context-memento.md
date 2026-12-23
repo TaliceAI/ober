@@ -70,6 +70,7 @@ type Tag =
   | "decision" // ask_question answers, plan approval results
   | "plan" // reads and writes of PLAN.md
   | "asset" // produced or changed a media file
+  | "reminder" // state from the harness, replaced by a newer one
   | "error" // a tool call failed
   | "noise" // workbench search/dispose
   | "read" // every tool call was read-only
@@ -130,7 +131,9 @@ interface View {
 
 Runs of digested entries are joined into one message, with the user messages between them quoted in full.
 
-Between compactions, new entries are appended to the current view. A `turn` memento marks each user message for rewinding, but does not change the view. The prompt prefix therefore stays identical, which preserves the KV cache on local servers.
+A **reminder**, such as the plan status and the task list in `PLAN.md`, is an entry that is added only when its text changes. Compaction always keeps the latest and leaves out older ones first. Placing it at the end of every request instead was tried: some local models can only continue from the exact end of an earlier request, so each step lost the whole prompt cache.
+
+Between compactions, new entries are appended to the current view. A `turn` memento marks each user message for rewinding, but does not change the view. The prompt prefix therefore stays identical, which preserves the KV cache on local servers. The system prompt and the tool list come before all messages, so they must not change between steps either: changing state goes into a reminder, and local models get all tools from the start.
 
 ## Operations
 
@@ -227,7 +230,7 @@ One absolute limit stays: a cap on generated tokens. It bounds how long a local 
 Provider errors are split into two types:
 
 - **`context_overflow`:** the window was exceeded. Compact and retry.
-- **`memory_pressure`:** the server ran out of RAM, for example oMLX's `prefill_memory_exceeded`. Retry with a smaller temporary view, tell the user, and return to the previous memento on the next turn.
+- **`memory_pressure`:** the server ran out of RAM, for example oMLX's `prefill_memory_exceeded`. Retry with a smaller temporary view, tell the user, and keep that view until the turn ends. Going back earlier would repeat the error on every step. The view is not saved as a memento.
 
 ## Code layout
 

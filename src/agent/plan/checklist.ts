@@ -59,6 +59,69 @@ export function parsePlanCheckboxes(content: string): PlanCheckboxEntry[] {
   return entries;
 }
 
+/**
+ * Unticks tasks that `next` marks as done but `existing` does not. Writing a
+ * plan completes no work, so ticks must come from `update_plan_tasks`.
+ */
+export function dropNewTicks(
+  existing: string | null,
+  next: string,
+): { content: string; dropped: number } {
+  const done = new Set(
+    parsePlanCheckboxes(existing ?? "")
+      .filter((task) => task.checked)
+      .map((task) => task.text),
+  );
+  const lines = next.split("\n");
+  let dropped = 0;
+  for (const { checked, text, lineIndex } of parsePlanCheckboxes(next)) {
+    if (!checked || done.has(text)) continue;
+    const line = lines[lineIndex]!;
+    const checkbox = matchCheckboxLine(line.replace(/\r$/, ""))!;
+    lines[lineIndex] =
+      withMarker(checkbox, " ") + (line.endsWith("\r") ? "\r" : "");
+    dropped += 1;
+  }
+  return { content: lines.join("\n"), dropped };
+}
+
+const MAX_LISTED_TASKS = 20;
+const MAX_DETAIL_CHARS = 1_200;
+
+/**
+ * Lists the tasks with the next open one marked, followed by the plan's other
+ * text, so results can be checked against it. Undefined without tasks.
+ */
+export function formatPlanProgress(content: string): string | undefined {
+  const all = parsePlanCheckboxes(content);
+  if (all.length === 0) return undefined;
+  const open = all.filter((task) => !task.checked);
+  const listed =
+    all.length <= MAX_LISTED_TASKS ? all : open.slice(0, MAX_LISTED_TASKS);
+  const taskLines = new Set(all.map((task) => task.lineIndex));
+  const details = splitLines(content)
+    .filter(
+      (line, i) =>
+        !taskLines.has(i) && line.trim() && !/^\s*-{3,}\s*$/.test(line),
+    )
+    .join("\n");
+  const shownDetails =
+    details.length > MAX_DETAIL_CHARS
+      ? `${details.slice(0, MAX_DETAIL_CHARS)}… (read PLAN.md for the rest)`
+      : details;
+  return [
+    `[Plan progress, added automatically: ${all.length - open.length} of ${all.length} tasks done]`,
+    ...listed.map(
+      ({ index, checked, text }) =>
+        `${index}. [${checked ? "x" : " "}] ${text.slice(0, 200)}${index === open[0]?.index ? "  <- next" : ""}`,
+    ),
+    ...(shownDetails ? [`Plan details:\n${shownDetails}`] : []),
+    open.length > 0
+      ? "Work on the next open task. Tick it with update_plan_tasks only after a tool result shows that it is done and matches the plan details. If a ticked task turns out to be wrong, untick it."
+      : "All tasks are ticked. Before finishing, make sure the final file matches the plan. If it does not, untick the task and fix it.",
+  ].join("\n");
+}
+
 export interface ApplyPlanTaskUpdatesResult {
   content: string;
   updated: Array<{ index: number; text: string; completed: boolean }>;

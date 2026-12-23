@@ -1,7 +1,11 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { assertPathWithinProject } from "../guardrails/path-guard.ts";
-import { assertPlanWriteAllowed } from "../plan/index.ts";
+import {
+  assertPlanWriteAllowed,
+  dropNewTicks,
+  inspectPlanWrite,
+} from "../plan/index.ts";
 import type { AgentTool } from "../tools.ts";
 
 export interface WriteFileArgs extends Record<string, unknown> {
@@ -48,22 +52,37 @@ export const writeFileTool: AgentTool<WriteFileArgs> = {
       allowRoot: false,
       action: "Write",
     });
+    const canModifyPlan = ctx.planControl?.canModifyPlanText() ?? false;
     await assertPlanWriteAllowed(projectDir, args.path, args.content, {
       append: Boolean(args.append),
-      allowPlanMutation: ctx.planControl?.canModifyPlanText() ?? false,
+      allowPlanMutation: canModifyPlan,
     });
+
+    let { content } = args;
+    let dropped = 0;
+    if (canModifyPlan) {
+      const plan = await inspectPlanWrite(projectDir, args.path);
+      if (plan.isPlan) {
+        ({ content, dropped } = dropNewTicks(plan.existing, content));
+      }
+    }
     await mkdir(dirname(filePath), { recursive: true });
 
     if (args.append) {
-      await appendFile(filePath, args.content, "utf8");
+      await appendFile(filePath, content, "utf8");
     } else {
-      await writeFile(filePath, args.content, "utf8");
+      await writeFile(filePath, content, "utf8");
     }
 
     return {
       path: filePath,
-      bytesWritten: Buffer.byteLength(args.content, "utf8"),
+      bytesWritten: Buffer.byteLength(content, "utf8"),
       mode: args.append ? "append" : "write",
+      ...(dropped > 0
+        ? {
+            note: `${dropped} task(s) were unticked, because writing the plan does not complete them. After approval, tick each task with update_plan_tasks once its work is done.`,
+          }
+        : {}),
     };
   },
 };

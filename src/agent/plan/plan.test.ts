@@ -10,6 +10,8 @@ import {
 import type { AgentEvent, ModelProvider, ModelResponse } from "../types.ts";
 import {
   applyPlanTaskUpdates,
+  dropNewTicks,
+  formatPlanProgress,
   isBareContinuationPrompt,
   PlanWorkflowController,
   validatePlanCheckboxOnlyUpdate,
@@ -635,6 +637,42 @@ describe("PlanWorkflowController execution gate", () => {
     workflow.markApproved();
     workflow.onPlanWritten({ isCheckboxOnly: true });
     expect(changes).toEqual(["pending_approval", "approved"]);
+  });
+});
+
+describe("dropNewTicks", () => {
+  it("unticks work a new plan claims is done", () => {
+    expect(dropNewTicks(null, "# P\r\n- [x] A\r\n- [ ] B\r\n")).toEqual({
+      content: "# P\r\n- [ ] A\r\n- [ ] B\r\n",
+      dropped: 1,
+    });
+  });
+
+  it("keeps ticks that the existing plan already has", () => {
+    expect(
+      dropNewTicks("- [x] A\n- [ ] B\n", "- [x] A\n- [x] B\n- [x] C\n"),
+    ).toEqual({ content: "- [x] A\n- [ ] B\n- [ ] C\n", dropped: 2 });
+  });
+});
+
+describe("formatPlanProgress", () => {
+  it("lists tasks, marks the next one and shortens long plans", () => {
+    const text = formatPlanProgress("# P\n- [x] A\n- [ ] B\n- [ ] C\n")!;
+    expect(text).toContain("1 of 3 tasks done");
+    expect(text).toContain("2. [ ] B  <- next");
+    expect(text.match(/<- next/g)).toHaveLength(1);
+    expect(formatPlanProgress("# P\n- [x] A\n")).toContain("All tasks");
+    expect(
+      formatPlanProgress("- [ ] A\n\n---\n- **Video**: 1920x1080, 5 s\n"),
+    ).toContain("Plan details:\n- **Video**: 1920x1080, 5 s\nWork on");
+    expect(formatPlanProgress("# No tasks")).toBeUndefined();
+
+    const long = Array.from(
+      { length: 40 },
+      (_, i) => `- [${i < 30 ? "x" : " "}] T${i + 1}`,
+    ).join("\n");
+    expect(formatPlanProgress(long)).toContain("31. [ ] T31  <- next");
+    expect(formatPlanProgress(long)).not.toContain("T30");
   });
 });
 

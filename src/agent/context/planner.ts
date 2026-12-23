@@ -158,17 +158,23 @@ function findRecentStart({
 }
 
 /**
- * Finds reads whose content is out of date or repeated: the same path was
- * written later, or the same calls were made again.
+ * Finds entries that are out of date or repeated: reminders with a newer one,
+ * and reads whose path was written later or that were made again.
  */
 function findSuperseded(entries: readonly LedgerEntry[]): Set<number> {
   const superseded = new Set<number>();
   const writtenLater = new Set<string>();
   const readLater = new Set<string>();
+  let remindedLater = false;
 
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const { tags, messages } = entries[i]!;
     if (tags.has("error")) continue;
+    if (tags.has("reminder")) {
+      if (remindedLater) superseded.add(i);
+      remindedLater = true;
+      continue;
+    }
     const paths = [...tags].filter((tag) => tag.startsWith("path:"));
     if (!tags.has("read")) {
       for (const path of paths) writtenLater.add(path);

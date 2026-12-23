@@ -19,6 +19,7 @@ function describeCall(call: ToolCall | undefined): string {
     args.command ??
     args.path ??
     args.outputPath ??
+    args.output ??
     Object.values(args).find((arg) => typeof arg === "string");
   return typeof value === "string" && value
     ? ` ${truncateHeadTail(oneLine(value), 100)}`

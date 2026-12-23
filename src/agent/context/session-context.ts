@@ -85,7 +85,7 @@ export interface PrepareInput extends RequestShape {
   /** Set when the provider rejected or truncated the previous attempt. */
   retry?: {
     targetTokens: number;
-    /** `pressure` (server low on RAM) shrinks this one request only. */
+    /** `pressure` (server low on RAM) applies until `releasePressure()`. */
     reason: "overflow" | "pressure";
   };
 }
@@ -94,6 +94,8 @@ export interface PreparedRequest {
   messages: AgentMessage[];
   /** Why the view changed for this request; undefined when it did not. */
   changed?: "budget" | "overflow" | "pressure" | "model-change";
+  /** Whether a view shortened for memory pressure is in use. */
+  underPressure: boolean;
   /** The memento in effect. */
   mementoId: string;
   beforeTokens: number;
@@ -158,6 +160,8 @@ export class SessionContext {
   private readonly writer?: SessionWriter;
 
   private view: View = EMPTY_VIEW;
+  /** Shorter view used while the model server is low on memory; not saved. */
+  private pressureView?: View;
   /** Levels set through `compact()`; later automatic plans keep them. */
   private manualLevels: ReadonlyMap<number, Level> = new Map();
   /** The latest LLM summary on the current timeline. */
@@ -216,6 +220,27 @@ export class SessionContext {
     );
   }
 
+  /**
+   * Tells the model about current state, unless the latest reminder already
+   * says the same. It is appended like any entry, because text that moves with
+   * every request would invalidate the model server's prompt cache.
+   */
+  remind(text: string): void {
+    if (this.latestReminder() === text) return;
+    this.append(
+      [createMessage("user", text, { metadata: { note: true } })],
+      ["reminder"],
+    );
+  }
+
+  /** What the model was last reminded of on the current timeline. */
+  latestReminder(): string | undefined {
+    const latest = this.currentView().segments.findLast(({ seq }) =>
+      this.ledger.at(seq).tags.has("reminder"),
+    );
+    return latest && this.ledger.at(latest.seq).messages[0]?.content;
+  }
+
   /** The complete history, regardless of compaction. */
   getMessages(): AgentMessage[] {
     return this.ledger.list().flatMap((entry) => entry.messages);
@@ -268,14 +293,16 @@ export class SessionContext {
   prepare(input: PrepareInput): PreparedRequest {
     const measure = this.measure(input);
     const { budget, toolChars, thresholds, cost, rawCost } = measure;
-    const before = this.renderer.render(this.view, toolChars);
+    if (this.limitsChanged) this.releasePressure();
+    const current = this.pressureView ?? this.view;
+    const before = this.renderer.render(current, toolChars);
     const beforeTokens = cost(before);
     const plan = (targetTokens: number, hardLimitTokens: number): View => {
       const { segments } = this.plan(measure, targetTokens, hardLimitTokens);
       return this.viewOf(this.ledger.lastSeq, segments);
     };
 
-    let view = this.view;
+    let view = current;
     let changed: PreparedRequest["changed"];
     if (input.retry) {
       const { targetTokens, reason } = input.retry;
@@ -303,7 +330,8 @@ export class SessionContext {
           : nextTokens < beforeTokens;
       if (useful) {
         messages = next;
-        if (changed !== "pressure") this.install(view, changed);
+        if (changed === "pressure") this.pressureView = view;
+        else this.install(view, changed);
       } else {
         changed = undefined;
       }
@@ -321,6 +349,7 @@ export class SessionContext {
     return {
       messages,
       ...(changed ? { changed } : {}),
+      underPressure: this.pressureView !== undefined,
       mementoId: this.mementos.latest!.id,
       beforeTokens,
       afterTokens,
@@ -329,6 +358,11 @@ export class SessionContext {
       messagesBefore: before.length,
       messagesAfter: messages.length,
     };
+  }
+
+  /** Returns to the normal view after memory pressure. */
+  releasePressure(): void {
+    this.pressureView = undefined;
   }
 
   // --- LLM summaries -------------------------------------------------------
@@ -341,7 +375,9 @@ export class SessionContext {
     const measure = this.measure(shape);
     const { budget, thresholds, toolChars, cost, overheadTokens } = measure;
     // After a model change, `prepare` starts again from the full detail.
-    const current = this.limitsChanged ? this.uncompactedView() : this.view;
+    const current = this.limitsChanged
+      ? this.uncompactedView()
+      : (this.pressureView ?? this.view);
     if (
       budget.contextWindow === null ||
       cost(this.renderer.render(current, toolChars)) <= thresholds.triggerTokens
@@ -495,6 +531,7 @@ export class SessionContext {
             ({ seq }) => seq > state.view.throughSeq,
           )
         : [];
+    this.releasePressure();
     this.manualLevels = state.manualLevels;
     this.summary = state.summary;
     this.view = this.viewOf(this.ledger.lastSeq, [
@@ -679,6 +716,7 @@ export class SessionContext {
 
   private install(view: View, reason: MementoReason): ContextMemento {
     this.view = view;
+    this.releasePressure();
     return this.save(reason);
   }
 

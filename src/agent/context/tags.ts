@@ -10,6 +10,8 @@ export type Tag =
   | "decision"
   | "plan"
   | "asset"
+  /** State from the harness; a newer reminder replaces it. */
+  | "reminder"
   | "error"
   /** Workbench bookkeeping, already reflected in the system prompt. */
   | "noise"
@@ -92,7 +94,7 @@ export function tagToolCalls(
     tags.add("read");
   }
   for (const call of calls) {
-    for (const key of ["path", "outputPath"]) {
+    for (const key of ["path", "outputPath", "output"]) {
       const value = call.args?.[key];
       if (typeof value !== "string" || !value) continue;
       const path =

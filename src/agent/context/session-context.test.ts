@@ -233,7 +233,7 @@ describe("SessionContext compaction", () => {
     expect(forced.afterTokens).toBeLessThanOrEqual(5_000);
   });
 
-  it("shrinks one request under memory pressure without changing the view", () => {
+  it("keeps the shorter view under memory pressure until it is released", () => {
     const session = sessionWith(262_144);
     fillLongSession(session);
     const before = session.prepare(REQUEST);
@@ -244,7 +244,40 @@ describe("SessionContext compaction", () => {
     expect(pressed.changed).toBe("pressure");
     expect(pressed.afterTokens).toBeLessThan(before.afterTokens);
     expect(pressed.mementoId).toBe(before.mementoId);
-    expect(session.prepare(REQUEST).messages).toEqual(before.messages);
+
+    // Later steps build on the shorter view, so the server can reuse its cache.
+    addTool(session, "run_command", { command: "next" }, { exitCode: 0 });
+    const next = session.prepare(REQUEST);
+    expect(next.changed).toBeUndefined();
+    expect(next.underPressure).toBe(true);
+    expect(next.messages.slice(0, pressed.messages.length)).toEqual(
+      pressed.messages,
+    );
+
+    session.releasePressure();
+    const released = session.prepare(REQUEST);
+    expect(released.underPressure).toBe(false);
+    expect(released.messages).toEqual(session.getMessages());
+  });
+
+  it("adds a reminder only when it changes, and keeps the latest one", () => {
+    const taskList = (done: number) =>
+      `Tasks: ${done} done. ${"Render the next shot. ".repeat(10)}`;
+    const session = sessionWith(8_192);
+    session.addMessage("user", "Go");
+    session.remind(taskList(1));
+    const first = session.prepare(REQUEST).messages;
+    session.remind(taskList(1));
+    addTool(session, "run_command", { command: "a" }, { exitCode: 0 });
+    // The earlier request stays a prefix, which the server's cache needs.
+    expect(session.prepare(REQUEST).messages.slice(0, 2)).toEqual(first);
+
+    session.remind(taskList(2));
+    fillLongSession(session);
+    fillLongSession(session);
+    const text = textOf(session.prepare(REQUEST).messages);
+    expect(text).not.toContain(taskList(1));
+    expect(text).toContain(taskList(2));
   });
 
   it("calibrates estimates with the provider's reported input tokens", () => {

@@ -8,6 +8,7 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Added
 
+- **Context indicator**: the header shows the context window size and how full it is under the model name, in yellow from 75% and red from 90%.
 - **Reading and writing indicators**: after 3 seconds of silence, the feed shows "Reading context" with the prompt size, or "Writing" once the model has started to answer.
 - **Task list stays in view**: while an approved plan is carried out, the model gets the current `PLAN.md` tasks and details with the next open task marked, whenever the list changes. Compaction always keeps the latest list ([postmortem](postmortems/2026-12-23-memory-pressure-retry-loop.md)).
 
@@ -20,6 +21,7 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 ### Fixed
 
 - **Waits of 1 to 2 minutes after plan approval**: the plan status is now a message at the end instead of a changing line in the system prompt, so local servers can reuse their prompt cache ([postmortem](postmortems/2026-12-23-prompt-cache-misses.md)).
+- **Project Files highlight**: a clicked item no longer stays highlighted after it is opened.
 - **Wrapped plan items**: long tasks and bullets in the Plan panel now wrap under the start of their label instead of under the checkbox.
 - **Plans written with finished tasks**: `write_file` can no longer add ticks to `PLAN.md`; only `update_plan_tasks` can, after approval.
 - **Memory errors repeated on every step**: after a memory error, the shorter context stays in use until the turn ends instead of for one request ([postmortem](postmortems/2026-12-23-memory-pressure-retry-loop.md)).

@@ -12,6 +12,7 @@ import type {
   PluginStreamEvent,
   PluginToolDefinition,
 } from "../types.ts";
+import { buildFfmpegArgs, ffmpegErrorHint } from "./args.ts";
 import { FFMPEG_PLUGIN_TOOLS } from "./tools.ts";
 
 export const DEFAULT_FFMPEG_TIMEOUT_MS = 120_000;
@@ -181,7 +182,7 @@ export class FfmpegPluginBackend implements PluginBackend {
   ): AsyncIterable<PluginStreamEvent> {
     const channel = new AsyncStreamChannel<PluginStreamEvent>();
     const timeoutMs = clampFfmpegTimeout(options.timeoutMs);
-    const child = spawn(this.ffmpegBinary, ffmpegArgs, {
+    const child = spawn(this.ffmpegBinary, ["-hide_banner", ...ffmpegArgs], {
       cwd: options.cwd,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -243,9 +244,10 @@ export class FfmpegPluginBackend implements PluginBackend {
       pushStdout(stdoutDecoder.end());
       pushStderr(stderrDecoder.end());
       if (code !== 0) {
+        const hint = ffmpegErrorHint(stderr);
         channel.push({
           type: "error",
-          error: `ffmpeg exited with code ${code}${timedOut ? " (timed out)" : ""}${aborted ? " (aborted)" : ""}: ${stderr.trim().slice(-2000)}`,
+          error: `ffmpeg exited with code ${code}${timedOut ? " (timed out)" : ""}${aborted ? " (aborted)" : ""}: ${stderr.trim().slice(-2000)}${hint ? `\n${hint}` : ""}`,
         });
         channel.close();
         return;
@@ -268,14 +270,9 @@ export class FfmpegPluginBackend implements PluginBackend {
     input: Record<string, unknown>,
     ctx: PluginExecutionContext,
   ): AsyncIterable<PluginStreamEvent> {
-    if (
-      !Array.isArray(input.args) ||
-      input.args.some((item) => typeof item !== "string")
-    ) {
-      yield {
-        type: "error",
-        error: "Missing or invalid argument: args must be an array of strings",
-      };
+    const command = buildFfmpegArgs(input);
+    if (!command.ok) {
+      yield { type: "error", error: command.error };
       return;
     }
 
@@ -288,7 +285,16 @@ export class FfmpegPluginBackend implements PluginBackend {
           })
         : projectDir;
 
-    yield* this.streamFfmpeg(input.args as string[], {
+    if (command.output) {
+      const outputPath = await assertPathWithinProject(
+        projectDir,
+        resolve(cwd, command.output),
+        { action: "Render" },
+      );
+      await mkdir(dirname(outputPath), { recursive: true });
+    }
+
+    yield* this.streamFfmpeg(command.args, {
       cwd,
       timeoutMs:
         typeof input.timeoutMs === "number" ? input.timeoutMs : undefined,

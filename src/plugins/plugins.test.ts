@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { buildFfmpegArgs } from "./ffmpeg/args.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -510,7 +511,8 @@ describe("FFmpeg built-in plugin", () => {
     );
 
     expect(renderRes.ok).toBe(true);
-    expect(streamedChunks.join("")).toContain("ffmpeg");
+    expect(streamedChunks.join("")).toContain("Input #0");
+    expect(streamedChunks.join("")).not.toContain("configuration:");
 
     const probeRes = await registry.execute(
       {
@@ -528,5 +530,101 @@ describe("FFmpeg built-in plugin", () => {
     };
     expect(probeOutput.metadata.streams?.[0]?.width).toBe(160);
     expect(probeOutput.metadata.streams?.[0]?.height).toBe(90);
+  });
+});
+
+describe("ffmpeg_render arguments", () => {
+  const bars = ["red", "green", "blue", "yellow"].map((color) => ({
+    lavfi: `color=c=${color}:s=80x90:d=1`,
+  }));
+
+  it("puts inputs before filter, maps, options and output", () => {
+    expect(
+      buildFfmpegArgs({
+        outputOptions: ["-c:v", "libx264"],
+        output: "out.mp4",
+        map: ["[v]", "1:a"],
+        filter: '"[0:v]scale=80:90[v]"',
+        inputs: [
+          { lavfi: "color=c=red:d=1" },
+          { path: "tone.wav", options: ["-ss", "2"] },
+        ],
+      }),
+    ).toEqual({
+      ok: true,
+      output: "out.mp4",
+      args: [
+        ...["-y", "-f", "lavfi", "-i", "color=c=red:d=1"],
+        ...["-ss", "2", "-i", "tone.wav"],
+        ...["-filter_complex", "[0:v]scale=80:90[v]"],
+        ...["-map", "[v]", "-map", "1:a", "-c:v", "libx264", "out.mp4"],
+      ],
+    });
+  });
+
+  it("still accepts raw args and explains invalid calls", () => {
+    expect(buildFfmpegArgs({ args: ["-i", "a.mp4", "b.mp4"] })).toEqual({
+      ok: true,
+      args: ["-i", "a.mp4", "b.mp4"],
+    });
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{}, "inputs"],
+      [{ inputs: [{ path: "a.mp4" }] }, "output"],
+      [{ inputs: [{ path: "a.mp4" }], output: "-f" }, "output"],
+      [{ inputs: [{}], output: "b.mp4" }, "path or lavfi"],
+      [{ args: ["-i", "a"], output: "b.mp4" }, "not both"],
+      [
+        {
+          inputs: [{ path: "a.mp4" }],
+          outputOptions: ["-i", "b.wav"],
+          output: "c.mp4",
+        },
+        "cannot contain -i",
+      ],
+    ];
+    for (const [call, message] of cases) {
+      const result = buildFfmpegArgs(call);
+      expect(result.ok ? "" : result.error).toContain(message);
+    }
+  });
+
+  it("renders bars with a tone, and hints at the order of raw args", async () => {
+    const projectDir = await createTempDir("talice-ober-ffmpeg-bars-");
+    const plugin = createFfmpegPlugin();
+    if (!(await plugin.backend.checkHealth!()).available) return;
+    const manager = new PluginManager({ inMemory: true, plugins: [plugin] });
+    await manager.initialize();
+    const registry = createSelectedToolRegistry({ pluginManager: manager });
+    const render = (args: Record<string, unknown>) =>
+      registry.execute(
+        { id: "tc", name: "ffmpeg_render", args },
+        { sessionId: "ses_test", projectDir },
+      );
+
+    const good = await render({
+      inputs: [...bars, { lavfi: "sine=frequency=420:duration=1" }],
+      filter: "[0:v][1:v][2:v][3:v]hstack=inputs=4",
+      outputOptions: ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest"],
+      output: "renders/bars.mp4",
+    });
+    expect(good.error).toBeUndefined();
+    const probe = await registry.execute(
+      { id: "p", name: "probe_media", args: { path: "renders/bars.mp4" } },
+      { sessionId: "ses_test", projectDir },
+    );
+    expect(JSON.stringify(probe.output)).toContain('"codec_type":"audio"');
+
+    const wrongOrder = await render({
+      args: [
+        ...["-y", "-f", "lavfi", "-i", "color=c=red:s=80x90:d=1"],
+        ...["-c:v", "libx264", "-i", "renders/bars.mp4", "out.mp4"],
+      ],
+    });
+    expect(wrongOrder.ok).toBe(false);
+    expect(wrongOrder.error).toContain("Unknown decoder");
+    expect(wrongOrder.error).toContain("Use inputs, filter");
+
+    const outside = await render({ inputs: bars, output: "../out.mp4" });
+    expect(outside.error).toContain("outside project directory");
   });
 });

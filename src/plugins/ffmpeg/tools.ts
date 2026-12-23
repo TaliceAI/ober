@@ -1,5 +1,6 @@
 import { VERCEL_VIDEO_INLINE_IMAGE_MAX_BYTES } from "../../models/vercel-media.ts";
 import type { PluginToolDefinition } from "../types.ts";
+import { buildFfmpegArgs } from "./args.ts";
 
 function shellQuote(arg: string): string {
   if (arg === "") return "''";
@@ -10,15 +11,58 @@ function shellQuote(arg: string): string {
 export const ffmpegRenderToolDefinition: PluginToolDefinition = {
   name: "ffmpeg_render",
   description:
-    "Run ffmpeg with the provided CLI arguments to render, transcode, trim, concatenate, or composite video, audio, and image assets.",
+    "Render, transcode, trim, concatenate, or composite video, audio, and image assets with ffmpeg. List the sources in inputs and set output; the command is assembled in the right order and overwrites output.",
   inputSchema: {
     type: "object",
     properties: {
+      inputs: {
+        type: "array",
+        description:
+          'Sources in order (referenced as 0, 1, ... in filter and map), e.g. [{"lavfi": "color=c=tomato:s=1280x720:d=5"}, {"path": "voice.wav"}].',
+        items: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Media file to read." },
+            lavfi: {
+              type: "string",
+              description:
+                "Synthetic source instead of a file, e.g. sine=frequency=440:duration=5.",
+            },
+            options: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                'Options for this input only, e.g. ["-ss", "2"], or ["-loop", "1", "-t", "5"] to hold a still image.',
+            },
+          },
+        },
+      },
+      filter: {
+        type: "string",
+        description:
+          'Optional filter graph (-filter_complex), e.g. "[0:v][1:v]hstack=inputs=2[v]".',
+      },
+      map: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          'Streams to include, e.g. ["[v]", "1:a"]. Needed when filter outputs are labelled.',
+      },
+      outputOptions: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          'Encoding options, e.g. ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"].',
+      },
+      output: {
+        type: "string",
+        description: "File to write, inside the project directory.",
+      },
       args: {
         type: "array",
         items: { type: "string" },
         description:
-          'Array of ffmpeg CLI arguments (excluding the leading \'ffmpeg\' binary name), e.g. ["-y", "-i", "input.mp4", "-t", "5", "output.mp4"] or synthetic lavfi color+tone ["-y", "-f", "lavfi", "-i", "color=c=tomato:s=1280x720:d=5", "-f", "lavfi", "-i", "sine=frequency=440:duration=5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "out.mp4"].',
+          "Only for commands the other fields cannot express, such as several outputs: the complete ffmpeg arguments, without 'ffmpeg'.",
       },
       cwd: {
         type: "string",
@@ -31,22 +75,19 @@ export const ffmpegRenderToolDefinition: PluginToolDefinition = {
           "Timeout in milliseconds before terminating ffmpeg. Defaults to 120000.",
       },
     },
-    required: ["args"],
   },
   annotations: {
     category: "render",
     sideEffects: "mutating",
+    writePathArgs: ["output"],
     formatSummary(args) {
-      if (
-        Array.isArray(args.args) &&
-        args.args.every((item) => typeof item === "string")
-      ) {
-        const cmd = `ffmpeg ${args.args.map(shellQuote).join(" ")}`;
+      const command = buildFfmpegArgs(args);
+      if (command.ok) {
         const cwd =
           typeof args.cwd === "string" && args.cwd
             ? `  (cwd: ${args.cwd})`
             : "";
-        return `$ ${cmd}${cwd}`;
+        return `$ ffmpeg ${command.args.map(shellQuote).join(" ")}${cwd}`;
       }
       return "$ ffmpeg";
     },

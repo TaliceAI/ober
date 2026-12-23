@@ -196,7 +196,6 @@ export class ProjectFilesPanel {
   private destroyed = false;
   private refreshing = false;
   private pendingRefresh = false;
-  private selectedRelPath: string | null = null;
   private hoveredRelPath: string | null = null;
   private readonly rows = new Map<string, BoxRenderable>();
   private readonly openFolderLink: TextRenderable;
@@ -290,11 +289,6 @@ export class ProjectFilesPanel {
     }
   }
 
-  /** The entry last clicked (highlighted in the list). */
-  get selectedPath(): string | null {
-    return this.selectedRelPath;
-  }
-
   /** Opens the project root folder in the system file explorer. */
   async openProjectFolder(): Promise<SystemOpenResult> {
     let result: SystemOpenResult;
@@ -320,11 +314,8 @@ export class ProjectFilesPanel {
     this.openFolderLink.left = title.length + 1;
   }
 
-  /** Selects an entry and opens it with the system explorer / viewer. */
+  /** Opens an entry with the system explorer / viewer. */
   async openEntry(entry: ProjectFileEntry): Promise<SystemOpenResult> {
-    this.selectedRelPath = entry.relPath;
-    this.applyRowStyles();
-
     const isDirectory = entry.type === "directory";
     const label = isDirectory ? `${entry.name}/` : entry.name;
     let result: SystemOpenResult;
@@ -369,7 +360,6 @@ export class ProjectFilesPanel {
   }
 
   private rowBackground(relPath: string): string {
-    if (relPath === this.selectedRelPath) return theme.selectionBg;
     if (relPath === this.hoveredRelPath) return theme.surfaceElevated;
     return theme.surface;
   }
@@ -392,6 +382,9 @@ export class ProjectFilesPanel {
       backgroundColor: this.rowBackground(entry.relPath),
       onMouseDown: (event) => {
         event.stopPropagation();
+        // The opened app may take focus, so a mouse-out might never arrive.
+        this.hoveredRelPath = null;
+        this.applyRowStyles();
         void this.openEntry(entry);
       },
       onMouseOver: () => {

@@ -152,7 +152,7 @@ describe("ProjectFilesPanel and 70%/30% sidebar layout", () => {
 });
 
 describe("ProjectFilesPanel click-to-open", () => {
-  it("opens a clicked file or directory with the system handler and highlights it", async () => {
+  it("opens a clicked file or directory with the system handler without leaving it highlighted", async () => {
     const projectDir = await createTempDir();
     await mkdir(join(projectDir, "output"), { recursive: true });
     await writeFile(join(projectDir, "output/clip.mp4"), Buffer.alloc(10, 1));
@@ -186,6 +186,21 @@ describe("ProjectFilesPanel click-to-open", () => {
       const dirRow = lines.findIndex((line) => line.includes("output/"));
       expect(fileRow).toBeGreaterThan(0);
 
+      const rowBackground = (label: string) =>
+        setup
+          .captureSpans()
+          .lines.flatMap((line) => line.spans)
+          .find((span) => span.text.includes(label))!
+          .bg.toInts();
+      const idleBackground = rowBackground("clip.mp4");
+
+      await setup.mockMouse.moveTo(
+        lines[fileRow]!.indexOf("clip.mp4") + 1,
+        fileRow,
+      );
+      await setup.renderOnce();
+      expect(rowBackground("clip.mp4")).not.toEqual(idleBackground);
+
       await setup.mockMouse.click(
         lines[fileRow]!.indexOf("clip.mp4") + 1,
         fileRow,
@@ -196,10 +211,12 @@ describe("ProjectFilesPanel click-to-open", () => {
       expect(opened).toEqual([
         { path: join(projectDir, "output/clip.mp4"), isDirectory: false },
       ]);
-      expect(panel.selectedPath).toBe("output/clip.mp4");
+      expect(rowBackground("clip.mp4")).toEqual(idleBackground);
       // No viewer available: the item is revealed in the file explorer.
       expect(setup.captureCharFrame()).toContain("Revealed clip.mp4");
 
+      await setup.mockMouse.moveTo(4, dirRow);
+      await setup.renderOnce();
       await setup.mockMouse.click(4, dirRow);
       await Bun.sleep(0);
       await setup.renderOnce();
@@ -207,7 +224,7 @@ describe("ProjectFilesPanel click-to-open", () => {
         path: join(projectDir, "output"),
         isDirectory: true,
       });
-      expect(panel.selectedPath).toBe("output");
+      expect(rowBackground("output/")).toEqual(idleBackground);
       expect(setup.captureCharFrame()).toContain("Opened output/");
     } finally {
       panel.destroy();

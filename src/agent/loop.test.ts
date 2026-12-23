@@ -1065,6 +1065,41 @@ describe("AgentLoop multi-step tool execution", () => {
   });
 });
 
+describe("AgentLoop context usage", () => {
+  it("reports an estimate before a request and the provider's count after it", async () => {
+    const projectDir = await createTempDir("talice-ober-usage-");
+    const loop = new AgentLoop({
+      provider: {
+        name: "usage-provider",
+        contextWindow: 32_768,
+        async generate(): Promise<ModelResponse> {
+          return { text: "Done.", done: true, usage: { inputTokens: 4_321 } };
+        },
+      },
+      projectDir,
+      tools: createCoreToolRegistry(),
+      logger: false,
+    });
+    const usage: Array<Extract<AgentEvent, { type: "context:usage" }>> = [];
+    loop.onEvent((event) => {
+      if (event.type === "context:usage") usage.push(event);
+    });
+
+    await loop.reportContextUsage();
+    expect(usage).toHaveLength(1);
+    expect(usage[0]!.tokens).toBeGreaterThan(0);
+
+    await loop.runTurn("Hello");
+    expect(usage).toHaveLength(3);
+    expect(usage[1]!.tokens).toBeGreaterThan(usage[0]!.tokens);
+    expect(usage[2]).toEqual({
+      type: "context:usage",
+      tokens: 4_321,
+      contextWindow: 32_768,
+    });
+  });
+});
+
 describe("AgentLoop message identity", () => {
   it("stores the exact messages it emits (ids match between events and session)", async () => {
     const projectDir = await createTempDir();

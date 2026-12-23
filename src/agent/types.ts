@@ -162,6 +162,13 @@ export type AgentEvent =
       messagesBefore: number;
       messagesAfter: number;
     }
+  | {
+      type: "context:usage";
+      /** Input size of the latest request, estimated until the provider reports it. */
+      tokens: number;
+      /** Null when the provider does not report one. */
+      contextWindow: number | null;
+    }
   | { type: "plan:state"; status: PlanApprovalStatus }
   | {
       type: "workbench:changed";

@@ -290,6 +290,13 @@ export class AgentLoop {
     });
   }
 
+  /** Emits the current context size, for when no request has reported it yet. */
+  async reportContextUsage(): Promise<void> {
+    const tokens = this.session.estimateTokens(await this.requestShape());
+    const { contextWindow } = this.session.getBudget();
+    this.emit({ type: "context:usage", tokens, contextWindow });
+  }
+
   onEvent(listener: AgentEventListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -477,6 +484,7 @@ export class AgentLoop {
       messagesAfter: after.messagesAfter,
     };
     this.logger?.info("context:compacted", event);
+    await this.reportContextUsage();
     this.emit({ type: "context:compacted", ...event });
     return result;
   }
@@ -492,6 +500,7 @@ export class AgentLoop {
       Boolean(await readExistingPlanContent(this.projectDir)),
     );
     this.logger?.info("session:rewound", { mementoId: memento.id });
+    await this.reportContextUsage();
   }
 
   private async requestShape(): Promise<RequestShape> {

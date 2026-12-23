@@ -127,6 +127,7 @@ export class ModelInvoker {
     while (true) {
       if (prepared !== reportedPrepared) {
         this.reportCompaction(step, prepared);
+        this.reportUsage(prepared);
         reportedPrepared = prepared;
       }
 
@@ -227,6 +228,9 @@ export class ModelInvoker {
         prepared.rawEstimatedAfterTokens,
         response.usage?.inputTokens,
       );
+      if (response.usage?.inputTokens) {
+        this.reportUsage(prepared, response.usage.inputTokens);
+      }
 
       llmDebugLogger?.logLlmCall({
         turn,
@@ -520,6 +524,17 @@ export class ModelInvoker {
   }
 
   /** Reports a change in what the model sees. */
+  private reportUsage(
+    { afterTokens, budget }: PreparedRequest,
+    tokens = afterTokens,
+  ): void {
+    this.deps.emit({
+      type: "context:usage",
+      tokens,
+      contextWindow: budget.contextWindow,
+    });
+  }
+
   private reportCompaction(step: number, prepared: PreparedRequest): void {
     if (!prepared.changed) return;
     const details = {

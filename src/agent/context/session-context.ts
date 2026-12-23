@@ -360,6 +360,14 @@ export class SessionContext {
     };
   }
 
+  /** Estimated size of the current context, without compacting anything. */
+  estimateTokens(shape: RequestShape): number {
+    const { toolChars, cost } = this.measure(shape);
+    return cost(
+      this.renderer.render(this.pressureView ?? this.view, toolChars),
+    );
+  }
+
   /** Returns to the normal view after memory pressure. */
   releasePressure(): void {
     this.pressureView = undefined;

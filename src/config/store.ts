@@ -25,6 +25,8 @@ import type {
 } from "./types.ts";
 
 export const TALICE_DIR_NAME = ".talice";
+export const OBER_DIR_NAME = "ober";
+export const PLUGINS_DIR_NAME = "plugins";
 export const CONFIG_FILENAME = "config.json";
 export const AUTH_FILENAME = "auth.json";
 export const DEFAULT_VERCEL_GATEWAY_URL = "https://ai-gateway.vercel.sh/v1";
@@ -63,6 +65,26 @@ export function resolveTaliceConfigDir(options?: {
     return env.TALICE_CONFIG_DIR.trim();
   }
   return join(options?.homeDir ?? homedir(), TALICE_DIR_NAME);
+}
+
+/**
+ * Resolves the install directory for an installable plugin:
+ * `~/.talice/ober/plugins/<pluginId>` (respecting `configDir` / `TALICE_CONFIG_DIR`).
+ */
+export function resolvePluginInstallDir(
+  pluginId: string,
+  options?: {
+    configDir?: string;
+    homeDir?: string;
+    env?: NodeJS.ProcessEnv;
+  },
+): string {
+  return join(
+    resolveTaliceConfigDir(options),
+    OBER_DIR_NAME,
+    PLUGINS_DIR_NAME,
+    pluginId,
+  );
 }
 
 export function createDefaultConfig(

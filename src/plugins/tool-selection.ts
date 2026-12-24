@@ -31,6 +31,7 @@ function formatProgressChunk(
 export function adaptPluginTool(
   plugin: OberPlugin,
   definition: PluginToolDefinition,
+  options?: { installDir?: string },
 ): AgentTool {
   const annotations = definition.annotations;
 
@@ -52,6 +53,7 @@ export function adaptPluginTool(
       const stream = plugin.backend.callTool(definition.name, args, {
         sessionId: ctx.sessionId,
         projectDir,
+        ...(options?.installDir ? { installDir: options.installDir } : {}),
         signal: ctx.signal,
       });
 
@@ -124,6 +126,7 @@ export function selectActiveTools(options?: {
 export function syncPluginToolsToRegistry(
   registry: ToolRegistry,
   states: readonly PluginState[],
+  options?: { getInstallDir?: (pluginId: string) => string },
 ): ToolRegistry {
   for (const state of states) {
     registry.unregisterByPlugin(state.plugin.id);
@@ -131,6 +134,7 @@ export function syncPluginToolsToRegistry(
 
   for (const state of states) {
     if (!state.enabled) continue;
+    const installDir = options?.getInstallDir?.(state.plugin.id);
     for (const toolState of state.tools) {
       if (!toolState.enabled) continue;
       if (registry.has(toolState.definition.name)) {
@@ -138,7 +142,9 @@ export function syncPluginToolsToRegistry(
           `Plugin "${state.plugin.id}" tool "${toolState.definition.name}" conflicts with an already registered tool`,
         );
       }
-      registry.register(adaptPluginTool(state.plugin, toolState.definition));
+      registry.register(
+        adaptPluginTool(state.plugin, toolState.definition, { installDir }),
+      );
     }
   }
 

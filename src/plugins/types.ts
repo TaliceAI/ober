@@ -15,6 +15,25 @@ export interface PluginCapabilities {
   streaming?: boolean;
   /** Whether the backend supports runtime health/dependency checks. */
   healthCheck?: boolean;
+  /** Whether the plugin must be installed before it can be enabled. */
+  installable?: boolean;
+}
+
+export interface PluginInstallStatus {
+  installed: boolean;
+  installDir?: string;
+  detail?: string;
+}
+
+export interface PluginInstallOptions {
+  signal?: AbortSignal;
+  onProgress?: (message: string) => void;
+}
+
+export interface PluginInstallResult {
+  ok: boolean;
+  installDir: string;
+  detail: string;
 }
 
 export interface PluginToolAnnotations {
@@ -42,6 +61,8 @@ export interface PluginToolDefinition {
 export interface PluginExecutionContext {
   sessionId: string;
   projectDir: string;
+  /** Install directory for installable plugins (`~/.talice/ober/plugins/<id>`). */
+  installDir?: string;
   signal?: AbortSignal;
 }
 
@@ -88,6 +109,16 @@ export interface PluginBackend {
   ): AsyncIterable<PluginStreamEvent>;
   /** Optional local runtime check (e.g. verifying required binaries exist). */
   checkHealth?(signal?: AbortSignal): Promise<PluginHealthStatus>;
+  /** Optional check verifying whether the plugin is installed in `installDir`. */
+  checkInstalled?(
+    installDir: string,
+    signal?: AbortSignal,
+  ): Promise<PluginInstallStatus>;
+  /** Optional installer invoked when the user installs the plugin into `installDir`. */
+  install?(
+    installDir: string,
+    options?: PluginInstallOptions,
+  ): Promise<PluginInstallResult>;
 }
 
 export interface OberPlugin {
@@ -98,6 +129,8 @@ export interface OberPlugin {
   readonly description: string;
   /** Optional extended usage guidance injected into LLM context when enabled. */
   readonly instructions?: string;
+  /** Optional detailed skill guide (markdown) injected when enabled so less capable models use it accurately. */
+  readonly skill?: string;
   /** Whether the plugin is enabled by default when no user preference exists. */
   readonly defaultEnabled: boolean;
   readonly capabilities?: PluginCapabilities;
@@ -117,4 +150,5 @@ export interface PluginState {
   enabled: boolean;
   tools: PluginToolState[];
   health?: PluginHealthStatus;
+  installStatus?: PluginInstallStatus;
 }

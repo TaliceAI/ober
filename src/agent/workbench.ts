@@ -54,6 +54,7 @@ export interface WorkbenchPluginDetail {
   name: string;
   description: string;
   instructions?: string;
+  skill?: string;
 }
 
 export interface SearchToolsArgs extends Record<string, unknown> {
@@ -690,6 +691,7 @@ export class ToolWorkbench {
           name: plugin.name,
           description: plugin.description,
           ...(plugin.instructions ? { instructions: plugin.instructions } : {}),
+          ...(plugin.skill ? { skill: plugin.skill } : {}),
         });
       }
     }

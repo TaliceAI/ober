@@ -83,6 +83,7 @@ export interface EnabledPluginContext {
   version: string;
   description: string;
   instructions?: string;
+  skill?: string;
   tools: Array<{
     name: string;
     description: string;

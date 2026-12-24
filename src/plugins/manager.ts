@@ -6,6 +6,7 @@ import type {
 import {
   ConfigStore,
   createDefaultConfig,
+  resolvePluginInstallDir,
   type ConfigStoreOptions,
 } from "../config/store.ts";
 import type { OberConfig } from "../config/types.ts";
@@ -13,6 +14,8 @@ import { syncPluginToolsToRegistry } from "./tool-selection.ts";
 import type {
   OberPlugin,
   PluginHealthStatus,
+  PluginInstallOptions,
+  PluginInstallStatus,
   PluginState,
   PluginToolDefinition,
 } from "./types.ts";
@@ -30,6 +33,7 @@ interface InternalPluginRecord {
   tools: readonly PluginToolDefinition[];
   disabledTools: Set<string>;
   health?: PluginHealthStatus;
+  installStatus?: PluginInstallStatus;
   activeHookCalled: boolean;
 }
 
@@ -52,6 +56,7 @@ export class PluginManager {
   readonly store?: ConfigStore;
 
   private readonly inMemory: boolean;
+  private readonly configDirOptions: ConfigStoreOptions;
   private readonly records = new Map<string, InternalPluginRecord>();
   private readonly listeners = new Set<PluginChangeListener>();
   private config: OberConfig;
@@ -61,11 +66,21 @@ export class PluginManager {
     this.store = this.inMemory
       ? undefined
       : (options?.store ?? new ConfigStore(options));
+    this.configDirOptions = {
+      configDir: this.store?.configDir ?? options?.configDir,
+      homeDir: options?.homeDir,
+      env: options?.env,
+    };
     this.config = createDefaultConfig(options?.env);
 
     for (const plugin of options?.plugins ?? []) {
       this.register(plugin);
     }
+  }
+
+  /** Resolves `~/.talice/ober/plugins/<pluginId>` (respecting configDir overrides). */
+  getInstallDir(pluginId: string): string {
+    return resolvePluginInstallDir(pluginId, this.configDirOptions);
   }
 
   register(plugin: OberPlugin): this {
@@ -103,9 +118,18 @@ export class PluginManager {
 
     for (const record of this.records.values()) {
       const saved = this.config.plugins[record.plugin.id];
-      record.enabled = saved?.enabled ?? record.plugin.defaultEnabled;
       record.disabledTools = new Set(saved?.disabledTools ?? []);
       record.tools = await record.plugin.backend.listTools();
+
+      if (record.plugin.backend.checkInstalled) {
+        record.installStatus = await record.plugin.backend.checkInstalled(
+          this.getInstallDir(record.plugin.id),
+        );
+      }
+
+      const installed = record.installStatus?.installed ?? true;
+      record.enabled =
+        installed && (saved?.enabled ?? record.plugin.defaultEnabled);
 
       if (record.enabled && !record.activeHookCalled) {
         await record.plugin.onEnable?.();
@@ -151,6 +175,16 @@ export class PluginManager {
     }
 
     const changed = record.enabled !== enabled;
+
+    if (enabled && record.plugin.backend.checkInstalled) {
+      const installStatus = await this.checkInstalled(pluginId);
+      if (!installStatus.installed) {
+        throw new Error(
+          `Plugin "${record.plugin.name}" must be installed before it can be enabled. Install location: ${this.getInstallDir(pluginId)}`,
+        );
+      }
+    }
+
     record.enabled = enabled;
 
     if (!this.inMemory && this.store) {
@@ -228,6 +262,65 @@ export class PluginManager {
     return this.setToolEnabled(pluginId, toolName, !currentlyEnabled);
   }
 
+  async checkInstalled(
+    pluginId: string,
+    signal?: AbortSignal,
+  ): Promise<PluginInstallStatus> {
+    const record = this.records.get(pluginId);
+    if (!record) {
+      return {
+        installed: false,
+        detail: `Plugin "${pluginId}" is not registered`,
+      };
+    }
+
+    const installDir = this.getInstallDir(pluginId);
+    const status: PluginInstallStatus = record.plugin.backend.checkInstalled
+      ? await record.plugin.backend.checkInstalled(installDir, signal)
+      : { installed: true, installDir };
+
+    record.installStatus = status;
+    return status;
+  }
+
+  async installPlugin(
+    pluginId: string,
+    options?: PluginInstallOptions,
+  ): Promise<PluginState> {
+    const record = this.records.get(pluginId);
+    if (!record) {
+      throw new Error(`Unknown plugin "${pluginId}"`);
+    }
+    if (!record.plugin.backend.install) {
+      throw new Error(
+        `Plugin "${record.plugin.name}" does not support installation`,
+      );
+    }
+
+    const installDir = this.getInstallDir(pluginId);
+    const result = await record.plugin.backend.install(installDir, options);
+    if (!result.ok) {
+      record.installStatus = {
+        installed: false,
+        installDir,
+        detail: result.detail,
+      };
+      this.notifyListeners();
+      throw new Error(result.detail);
+    }
+
+    record.installStatus = {
+      installed: true,
+      installDir: result.installDir,
+      detail: result.detail,
+    };
+    if (record.plugin.backend.checkHealth) {
+      await this.checkHealth(pluginId, options?.signal);
+    }
+    this.notifyListeners();
+    return this.toState(record);
+  }
+
   async checkHealth(
     pluginId: string,
     signal?: AbortSignal,
@@ -238,6 +331,13 @@ export class PluginManager {
         available: false,
         detail: `Plugin "${pluginId}" is not registered`,
       };
+    }
+
+    if (record.plugin.backend.checkInstalled) {
+      record.installStatus = await record.plugin.backend.checkInstalled(
+        this.getInstallDir(pluginId),
+        signal,
+      );
     }
 
     const health: PluginHealthStatus = record.plugin.backend.checkHealth
@@ -282,6 +382,7 @@ export class PluginManager {
         ...(record.plugin.instructions
           ? { instructions: record.plugin.instructions }
           : {}),
+        ...(record.plugin.skill ? { skill: record.plugin.skill } : {}),
         tools: activeTools,
       });
     }
@@ -289,7 +390,9 @@ export class PluginManager {
   }
 
   syncToolRegistry(registry: ToolRegistry): void {
-    syncPluginToolsToRegistry(registry, this.getStates());
+    syncPluginToolsToRegistry(registry, this.getStates(), {
+      getInstallDir: (pluginId) => this.getInstallDir(pluginId),
+    });
   }
 
   getPluginRuntimeAccess(): PluginRuntimeAccess {
@@ -309,6 +412,9 @@ export class PluginManager {
         enabled: !record.disabledTools.has(definition.name),
       })),
       ...(record.health ? { health: { ...record.health } } : {}),
+      ...(record.installStatus
+        ? { installStatus: { ...record.installStatus } }
+        : {}),
     };
   }
 

@@ -580,7 +580,8 @@ export class AgentLoop {
       const guidance = plugin.instructions
         ? `\n  Guidance: ${plugin.instructions}`
         : "";
-      return `- ${plugin.name} (id: ${plugin.id}, v${plugin.version}): ${plugin.description}\n  Tools: ${toolNames}${guidance}`;
+      const skill = plugin.skill ? `\n\n${plugin.skill}` : "";
+      return `- ${plugin.name} (id: ${plugin.id}, v${plugin.version}): ${plugin.description}\n  Tools: ${toolNames}${guidance}${skill}`;
     });
 
     return `Enabled plugins:\n${lines.join("\n")}`;

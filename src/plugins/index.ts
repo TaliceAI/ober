@@ -1,4 +1,5 @@
 import { createFfmpegPlugin } from "./ffmpeg/index.ts";
+import { createStrudelPlugin } from "./strudel/index.ts";
 import { PluginManager, type PluginManagerOptions } from "./manager.ts";
 import { createSelectedToolRegistry } from "./tool-selection.ts";
 import type { OberPlugin } from "./types.ts";
@@ -9,10 +10,11 @@ export * from "./stream.ts";
 export * from "./tool-selection.ts";
 export * from "./manager.ts";
 export * from "./ffmpeg/index.ts";
+export * from "./strudel/index.ts";
 
 /** Returns fresh instances of all built-in OBER plugins. */
 export function createBuiltinPlugins(): OberPlugin[] {
-  return [createFfmpegPlugin()];
+  return [createFfmpegPlugin(), createStrudelPlugin()];
 }
 
 /** Creates a PluginManager preloaded with all built-in plugins. */

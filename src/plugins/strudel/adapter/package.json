@@ -1,0 +1,17 @@
+{
+  "name": "ober-strudel-adapter",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "strudel-render": "render.mjs"
+  },
+  "scripts": {
+    "render": "node render.mjs"
+  },
+  "dependencies": {
+    "@strudel/soundfonts": "1.4.0",
+    "@strudel/web": "1.4.0",
+    "esbuild": "0.28.2",
+    "puppeteer-core": "26.3.0"
+  }
+}

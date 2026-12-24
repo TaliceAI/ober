@@ -70,6 +70,7 @@ export class PluginsModal implements ActiveModalController {
   private pluginCursor = 0;
   private toolCursor = 0;
   private healthChecking = true;
+  private readonly installingIds = new Set<string>();
   private destroyed = false;
   private abortController = new AbortController();
   private unsubscribeManager?: () => void;
@@ -89,7 +90,7 @@ export class PluginsModal implements ActiveModalController {
       minWidth: 70,
       minHeight: 20,
       bottomHint:
-        "Tab: switch panel · ↑/↓: navigate · Space/Enter: toggle · r: health · Esc: close",
+        "Tab: switch panel · ↑/↓: navigate · Space/Enter: toggle · i: install · r: health · Esc: close",
       onClose: options.onClose,
     });
     this.element = this.modal.backdrop;
@@ -298,6 +299,15 @@ export class PluginsModal implements ActiveModalController {
       return true;
     }
 
+    if (key.name === "i" && !key.ctrl && !key.meta && !key.option) {
+      key.preventDefault();
+      const selected = this.getSelectedPlugin();
+      if (selected && this.needsInstall(selected)) {
+        void this.installPlugin(selected.plugin.id);
+      }
+      return true;
+    }
+
     if (this.focusZone === "plugins") {
       if (key.name === "up") {
         key.preventDefault();
@@ -328,7 +338,11 @@ export class PluginsModal implements ActiveModalController {
         key.preventDefault();
         const selected = this.getSelectedPlugin();
         if (selected) {
-          void this.togglePlugin(selected.plugin.id);
+          if (this.needsInstall(selected)) {
+            void this.installPlugin(selected.plugin.id);
+          } else {
+            void this.togglePlugin(selected.plugin.id);
+          }
         }
         return true;
       }
@@ -421,6 +435,50 @@ export class PluginsModal implements ActiveModalController {
     this.rightFeedbackText.content = message ? t`${fg(color)(message)}` : " ";
   }
 
+  private needsInstall(state: PluginState): boolean {
+    return (
+      Boolean(state.plugin.backend.install) &&
+      state.installStatus?.installed === false
+    );
+  }
+
+  private async installPlugin(pluginId: string): Promise<void> {
+    if (this.installingIds.has(pluginId)) return;
+    this.installingIds.add(pluginId);
+    this.setLeftFeedback(`Installing ${pluginId}...`, theme.warning);
+    this.renderAll();
+
+    try {
+      const updated = await this.manager.installPlugin(pluginId, {
+        signal: this.abortController.signal,
+        onProgress: (message) => {
+          if (this.destroyed) return;
+          const firstLine = message.split(/\r?\n/, 1)[0]?.trim() ?? "";
+          if (firstLine) {
+            this.setLeftFeedback(firstLine, theme.warning);
+          }
+        },
+      });
+      if (this.destroyed) return;
+      this.setLeftFeedback(
+        `Installed ${updated.plugin.name}. Press Space/Enter to enable.`,
+        theme.success,
+      );
+    } catch (err) {
+      if (this.destroyed) return;
+      this.setLeftFeedback(
+        err instanceof Error ? err.message : String(err),
+        theme.error,
+      );
+    } finally {
+      this.installingIds.delete(pluginId);
+      if (!this.destroyed) {
+        this.states = this.manager.getStates();
+        this.renderAll();
+      }
+    }
+  }
+
   private async refreshHealth(): Promise<void> {
     this.healthChecking = true;
     this.renderAll();
@@ -435,6 +493,14 @@ export class PluginsModal implements ActiveModalController {
     this.healthChecking = false;
     this.states = this.manager.getStates();
     this.renderAll();
+  }
+
+  private activatePlugin(state: PluginState): void {
+    if (this.needsInstall(state)) {
+      void this.installPlugin(state.plugin.id);
+    } else {
+      void this.togglePlugin(state.plugin.id);
+    }
   }
 
   private async togglePlugin(pluginId: string): Promise<void> {
@@ -572,7 +638,7 @@ export class PluginsModal implements ActiveModalController {
           this.toolCursor = 0;
           this.focusZone = "plugins";
           if (alreadySelected) {
-            void this.togglePlugin(state.plugin.id);
+            this.activatePlugin(state);
           } else {
             this.renderAll();
           }
@@ -597,7 +663,7 @@ export class PluginsModal implements ActiveModalController {
           this.pluginCursor = index;
           this.toolCursor = 0;
           this.focusZone = "plugins";
-          void this.togglePlugin(state.plugin.id);
+          this.activatePlugin(state);
           this.focus();
         },
       });
@@ -620,7 +686,7 @@ export class PluginsModal implements ActiveModalController {
             this.pluginCursor = index;
             this.toolCursor = 0;
             this.focusZone = "plugins";
-            void this.togglePlugin(state.plugin.id);
+            this.activatePlugin(state);
             this.focus();
           },
         }),
@@ -630,9 +696,13 @@ export class PluginsModal implements ActiveModalController {
         selectable: false,
         wrapMode: "none",
         flexShrink: 0,
-        content: state.enabled
-          ? t`${bold(fg(theme.success)("[enabled]"))}`
-          : t`${fg(theme.textDim)("[disabled]")}`,
+        content: this.installingIds.has(state.plugin.id)
+          ? t`${fg(theme.warning)("[installing...]")}`
+          : this.needsInstall(state)
+            ? t`${fg(theme.warning)("[not installed]")}`
+            : state.enabled
+              ? t`${bold(fg(theme.success)("[enabled]"))}`
+              : t`${fg(theme.textDim)("[disabled]")}`,
       });
 
       headerLine.add(toggleBox);
@@ -670,17 +740,39 @@ export class PluginsModal implements ActiveModalController {
     const capBadges = [
       "local-mcp",
       ...(plugin.capabilities?.streaming ? ["streamable"] : []),
+      ...(plugin.capabilities?.installable ? ["installable"] : []),
     ].join(" · ");
 
     this.detailsBox.title = ` ${plugin.name} (${plugin.id}) `;
+
+    const stateLabel = this.installingIds.has(plugin.id)
+      ? fg(theme.warning)("installing...")
+      : this.needsInstall(selected)
+        ? fg(theme.warning)("not installed")
+        : enabled
+          ? bold(fg(theme.success)("enabled"))
+          : fg(theme.warning)("disabled");
 
     this.detailsBox.add(
       new TextRenderable(this.ctx, {
         selectable: false,
         wrapMode: "word",
-        content: t`${bold(fg(theme.text)(plugin.name))} ${dim(fg(theme.textMuted)(`v${plugin.version}`))} ${fg(theme.textDim)("·")} ${fg(theme.accentSecondary)(capBadges)} ${fg(theme.textDim)("·")} ${enabled ? bold(fg(theme.success)("enabled")) : fg(theme.warning)("disabled")}`,
+        content: t`${bold(fg(theme.text)(plugin.name))} ${dim(fg(theme.textMuted)(`v${plugin.version}`))} ${fg(theme.textDim)("·")} ${fg(theme.accentSecondary)(capBadges)} ${fg(theme.textDim)("·")} ${stateLabel}`,
       }),
     );
+
+    if (selected.installStatus?.installDir) {
+      const installText = selected.installStatus.installed
+        ? t`${fg(theme.success)(`● Installed: ${selected.installStatus.installDir}`)}`
+        : t`${fg(theme.warning)(`○ Not installed (${selected.installStatus.installDir}) · Press i to install`)}`;
+      this.detailsBox.add(
+        new TextRenderable(this.ctx, {
+          selectable: false,
+          wrapMode: "word",
+          content: installText,
+        }),
+      );
+    }
 
     const healthText = this.healthChecking
       ? t`${fg(theme.warning)("● Checking backend availability...")}`
@@ -738,7 +830,9 @@ export class PluginsModal implements ActiveModalController {
 
     if (!selected.enabled) {
       this.setRightFeedback(
-        `Enable ${selected.plugin.name} on the left to expose its tools to the LLM.`,
+        this.needsInstall(selected)
+          ? `Press i on the left to install ${selected.plugin.name} before enabling.`
+          : `Enable ${selected.plugin.name} on the left to expose its tools to the LLM.`,
         theme.textMuted,
       );
     }

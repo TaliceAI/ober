@@ -8,6 +8,8 @@ Entries are grouped by date under **Added**, **Changed**, **Fixed** and **Remove
 
 ### Added
 
+- **Strudel plugin (opt-in, installable)**: procedural music generation (`.strudel` → `.wav`) adapted from the Strudel prototype, disabled by default until installed into `~/.talice/ober/plugins/strudel`. Checks for Node.js before installing, includes a built-in skill guide for smaller models, and supports installing directly from the Plugins modal (`i`).
+- **Installable plugin lifecycle**: plugins can now declare `installable`, `checkInstalled`, `install`, and an optional `skill` guide; `PluginManager` resolves `~/.talice/ober/plugins/<plugin-name>` and blocks enabling uninstalled plugins.
 - **Context indicator**: the header shows the context window size and how full it is under the model name, in yellow from 75% and red from 90%.
 - **Reading and writing indicators**: after 3 seconds of silence, the feed shows "Reading context" with the prompt size, or "Writing" once the model has started to answer.
 - **Task list stays in view**: while an approved plan is carried out, the model gets the current `PLAN.md` tasks and details with the next open task marked, whenever the list changes. Compaction always keeps the latest list ([postmortem](postmortems/2026-12-23-memory-pressure-retry-loop.md)).

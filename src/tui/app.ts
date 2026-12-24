@@ -1,23 +1,23 @@
 import { resolve } from "node:path";
 import {
   BoxRenderable,
-  ScrollBoxRenderable,
-  TextareaRenderable,
+  type CliRenderer,
   createCliRenderer,
   defaultTextareaKeyBindings,
-  type CliRenderer,
   type KeyEvent,
+  ScrollBoxRenderable,
+  TextareaRenderable,
 } from "@opentui/core";
 import {
   AgentLoop,
-  SessionStore,
   type QuestionAnswer,
   type QuestionRequest,
+  SessionStore,
 } from "../agent/index.ts";
 import type { SessionContext } from "../agent/context/index.ts";
 import {
-  ModelSelectionService,
   type ManagedModelService,
+  ModelSelectionService,
 } from "../models/index.ts";
 import {
   createDefaultPluginManager,
@@ -26,19 +26,19 @@ import {
 } from "../plugins/index.ts";
 import {
   formatModelLabel,
-  OberHeader,
   type HeaderMenuAction,
+  OberHeader,
 } from "./components/header.ts";
 import {
   AboutModal,
-  HelpModal,
   type ActiveModalController,
+  HelpModal,
 } from "./modal/info-modals.ts";
 import { ModelConfigModal } from "./modal/model-modal.ts";
 import { PlanPanel } from "./components/plan-panel.ts";
 import { PluginsModal } from "./modal/plugins-modal.ts";
 import { ProjectFilesPanel } from "./components/project-files-panel.ts";
-import { QuitModal, isQuitKey } from "./modal/quit-modal.ts";
+import { isQuitKey, QuitModal } from "./modal/quit-modal.ts";
 import {
   createQuestionWidget,
   type QuestionWidget,
@@ -51,7 +51,7 @@ import {
 } from "./utils/selection-clipboard.ts";
 import { createAppLayout } from "./layouts/app-layout.ts";
 import { theme } from "./theme.ts";
-import { parseChatCommand, type ChatCommand } from "./utils/commands.ts";
+import { type ChatCommand, parseChatCommand } from "./utils/commands.ts";
 import { WorkspaceFeedController } from "./components/workspace-feed.ts";
 
 export interface StartTuiOptions {
@@ -85,7 +85,10 @@ function openSession(
     .slice(0, 10)
     .map(
       ({ id, updatedAt, title }) =>
-        `  ${id}  ${new Date(updatedAt).toLocaleString()}  ${title.slice(0, 60)}`,
+        `  ${id}  ${new Date(updatedAt).toLocaleString()}  ${title.slice(
+          0,
+          60,
+        )}`,
     );
   throw new Error(
     [
@@ -381,7 +384,7 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
     borderStyle: "rounded",
     borderColor: theme.borderFocused,
     backgroundColor: theme.surfaceElevated,
-    title: " Prompt Input ",
+    title: "What should we create?",
     titleColor: theme.accent,
     bottomTitle: FOCUSED_INPUT_HINT,
     bottomTitleAlignment: "right",
@@ -413,7 +416,9 @@ export async function startTui(options?: StartTuiOptions): Promise<void> {
         type: "select",
         allowCustomAnswer: false,
         options: checkpoints.map(({ prompt }, index) => ({
-          label: `${checkpoints.length - index}. ${prompt.replace(/\s+/g, " ").slice(0, 100)}`,
+          label: `${checkpoints.length - index}. ${prompt
+            .replace(/\s+/g, " ")
+            .slice(0, 100)}`,
         })),
       },
       signal,
